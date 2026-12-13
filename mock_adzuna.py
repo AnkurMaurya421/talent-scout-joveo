@@ -1,0 +1,90 @@
+"""Fake Adzuna search for testing. Same response shape as the real API, no network.
+
+Only "data analyst" returns real data. Everything else is made up.
+"""
+
+import json
+from pathlib import Path
+
+FIXTURE = Path(__file__).parent / "fixtures" / "adzuna_response.json"
+_rate_limited = set()  # searches that have already failed once
+
+
+class AdzunaError(Exception):
+    def __init__(self, status):
+        super().__init__(f"Adzuna returned HTTP {status}")
+        self.status = status
+
+
+def _job(n, title, where, salary=(None, None), company=None):
+    job = {
+        "id": f"mock-{title}-{n}",
+        "title": title,
+        "description": f"We are hiring a {title}. Skills: Python, SQL, PostgreSQL, communication…",
+        "created": f"2026-{n % 12 + 1:02d}-10T09:00:00Z",
+        "company": {"display_name": company or f"Company {n % 15}"},
+        "location": {"display_name": where, "area": [where]},
+        "category": {"label": "Mock Jobs", "tag": "mock-jobs"},
+        "salary_is_predicted": "0",
+        "redirect_url": f"https://example.com/job/{n}",
+    }
+    if salary[0] is not None:
+        job["salary_min"] = salary[0]
+    if salary[1] is not None:
+        job["salary_max"] = salary[1]
+    return job
+
+
+def _jobs_for(what, where):
+    if what == "data analyst":
+        return json.loads(FIXTURE.read_text(encoding="utf-8"))["results"]
+
+    if what == "software engineer":  # large
+        return [_job(n, "Software Engineer", where, (800000 + n * 1000, 1500000 + n * 1000)) for n in range(260)]
+
+    if what == "cobol developer":  # few, more when broadened (where="")
+        return [_job(n, "COBOL Developer", where or "India") for n in range(20 if not where else 5)]
+
+    if what == "engineer":  # mixed roles
+        titles = ["Software Engineer", "Civil Engineer", "Mechanical Engineer"]
+        return [_job(n, titles[n % 3], where, (70000, 110000)) for n in range(30)]
+
+    if what == "nurse":  # messy salary
+        salaries = [
+            (None, None),    # missing
+            (28, 42),        # hourly
+            (60000, 80000),  # yearly
+            (65000, None),   # min only
+            (72000, 72000),  # single figure
+        ]
+        return [_job(n, "Nurse", where, salaries[n % 5]) for n in range(25)]
+
+    if what == "sales executive":  # duplicates
+        jobs = [_job(n, "Sales Executive", where, company=f"Company {n}") for n in range(20)]
+        same_id = jobs[:5]
+        new_id = [{**job, "id": job["id"] + "-repost"} for job in jobs[5:10]]
+        return jobs + same_id + new_id
+
+    return []  # unknown role: nothing found
+
+
+def search_jobs(what, where="", country="in", page=1, results_per_page=50):
+    what, where = what.strip().lower(), where.strip()
+
+    # Error triggers: put the word anywhere in `what`.
+    if "timeout" in what:
+        raise TimeoutError("Adzuna request timed out")
+    if "servererror" in what:
+        raise AdzunaError(500)
+    if "ratelimit" in what:
+        if what not in _rate_limited:  # fail once, then succeed
+            _rate_limited.add(what)
+            raise AdzunaError(429)
+        what = "data analyst"
+
+    jobs = _jobs_for(what, where)
+    start = (page - 1) * results_per_page
+    return {
+        "count": len(jobs),
+        "results": jobs[start : start + results_per_page],
+    }
