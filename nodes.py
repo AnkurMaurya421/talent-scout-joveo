@@ -15,6 +15,8 @@ from tools import search_job_postings
 
 load_dotenv()
 llm = ChatOpenAI(model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"), temperature=0, max_retries=2)
+# Used only when the main model fails.
+backup_llm = ChatOpenAI(model=os.getenv("FALLBACK_MODEL", "gpt-4o"), temperature=0, max_retries=2)
 
 BATCH_SIZE = 50
 APPROVE_WORDS = ["", "yes", "y", "ok", "approve"]
@@ -26,7 +28,27 @@ def ask_llm(schema, prompt) -> Any:
     """Ask the LLM, and get the answer back as a `schema` object."""
     model = llm.with_structured_output(schema)
     model = model.with_retry(stop_after_attempt=2)  # try again if the answer is malformed
+    backup = backup_llm.with_structured_output(schema)
+    model = model.with_fallbacks([backup])  # still failing: ask the backup model
     return model.invoke(prompt)
+
+
+def ask_for_searches(prompt, plan):
+    """The searches the LLM wants to run, each with `what`, `where` and `country`."""
+    for model in [llm, backup_llm]:
+        try:
+            # tool_choice="any" means the LLM must call the tool.
+            reply: Any = model.bind_tools([search_job_postings], tool_choice="any").invoke(prompt)
+        except Exception:
+            continue  # this model failed, try the next one
+
+        searches = [call["args"] for call in reply.tool_calls]
+        complete = all("what" in s and "where" in s and "country" in s for s in searches)
+        if searches and complete:
+            return searches
+
+    # Neither model gave a usable call, so search exactly what the plan says.
+    return [{"what": plan["titles"][0], "where": plan["where"], "country": plan["country"]}]
 
 
 def input_request(state: State):
@@ -118,15 +140,10 @@ Use a title from the plan, unchanged, as `what`."""
 Searches already made: {state['searches']}
 Try another title, or a wider location (empty `where` means the whole country)."""
 
-    # tool_choice="any" means the LLM must call the tool.
-    model = llm.bind_tools([search_job_postings], tool_choice="any")
-    reply: Any = model.invoke(prompt)
-
     jobs = []
     searches = state["searches"]
     # The LLM only says which searches it wants. We run them here.
-    for call in reply.tool_calls:
-        arguments = call["args"]  # what, where, country
+    for arguments in ask_for_searches(prompt, state["search_plan"]):
         result = search_job_postings.invoke(arguments)
         jobs = jobs + result["jobs"]
 
