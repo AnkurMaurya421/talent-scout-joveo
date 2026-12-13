@@ -11,6 +11,7 @@ class State(TypedDict):
     role: str  # extracted from the request
     location: str
     country: str  # Adzuna country code, e.g. "in"
+    currency: str  # what to show salaries in; empty means the country's own
     qa: list  # clarifying questions and the user's answers
     questions: List[str]  # empty means the request is clear
     search_plan: dict
@@ -35,6 +36,8 @@ class RequestCheck(BaseModel):
     role: str = Field(description="Singular job title from the request or answers, empty if not given")
     location: str = Field(description="City or state from the request or answers, empty if not given")
     country: Literal["in", "us", "gb", "ca", "au", "de", "fr", "sg"]
+    currency: Literal["", "INR", "USD", "GBP", "CAD", "AUD", "EUR", "SGD"] = Field(
+        description="Currency the user asked to see salaries in, empty if they did not say")
     questions: List[str] = Field(description="1-3 questions if anything is still ambiguous, else empty", max_length=3)
 
 

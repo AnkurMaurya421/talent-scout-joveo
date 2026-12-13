@@ -21,12 +21,12 @@ if "thread_id" not in st.session_state:
 
 config: RunnableConfig = {"configurable": {"thread_id": st.session_state.thread_id}}
 result = st.session_state.result
-finished = result is not None and "__interrupt__" not in result
 
 for message in st.session_state.messages:
-    st.chat_message(message["who"]).markdown(message["text"])
+    # Streamlit reads text between two $ signs as maths, so escape them.
+    st.chat_message(message["who"]).markdown(message["text"].replace("$", "\\$"))
 
-if finished:
+if result is not None and "__interrupt__" not in result:  # the run has finished
     if result["brief"]:  # empty when we stopped without a brief
         st.download_button("Download JSON", json.dumps(result["brief"], indent=2), "brief.json")
     st.download_button("Download Markdown", result["markdown"], "brief.md")

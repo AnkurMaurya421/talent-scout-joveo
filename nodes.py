@@ -22,6 +22,8 @@ BATCH_SIZE = 50
 APPROVE_WORDS = ["", "yes", "y", "ok", "approve"]
 FEW_POSTINGS = 15  # below this the data is too thin to trust
 CURRENCY = {"in": "INR", "us": "USD", "gb": "GBP", "ca": "CAD", "au": "AUD", "de": "EUR", "fr": "EUR", "sg": "SGD"}
+# How much of each currency one US dollar buys. Fixed, approximate rates.
+PER_USD = {"USD": 1, "INR": 90, "GBP": 0.75, "CAD": 1.38, "AUD": 1.50, "EUR": 0.86, "SGD": 1.30}
 
 
 def ask_llm(schema, prompt) -> Any:
@@ -62,6 +64,7 @@ Questions already asked and answers: {state['qa']}
 
 Only two things can be ambiguous: the kind of role and the location.
 Never ask about skills, seniority, salary or experience.
+The currency is optional: fill it only if the user named one, and never ask about it.
 Extract the role and location from the request. Do not invent either one.
 Ask a question only if:
 - the role is missing, or is a bare word like "engineer(s)" or "manager" with no field before it:
@@ -83,6 +86,7 @@ When both role and location are clear, return an empty list of questions.""")
         "role": check.role,
         "location": check.location,
         "country": check.country,
+        "currency": check.currency,
     }
 
 
@@ -252,6 +256,12 @@ def analyze_results(state: State):
 
     plausible = remove_outliers(salaries)
 
+    # Postings pay in the country's own currency. Convert if the user wants another.
+    local_currency = CURRENCY[state["country"]]
+    currency = state["currency"] or local_currency
+    rate = PER_USD[currency] / PER_USD[local_currency]
+    plausible = [pay * rate for pay in plausible]
+
     oldest = None
     newest = None
     if dates:
@@ -267,7 +277,8 @@ def analyze_results(state: State):
         "salary": salary_summary(plausible),
         "salary_postings": len(plausible),
         "salary_dropped": len(salaries) - len(plausible),
-        "currency": CURRENCY[state["country"]],
+        "currency": currency,
+        "local_currency": local_currency,
     }
     return {"analysis": analysis}
 
@@ -307,6 +318,14 @@ def build_warnings(state: State):
 
 def build_run_notes(state: State):
     data = state["analysis"]
+
+    currency_note = f"Salaries are in {data['currency']}"
+    if data["currency"] != data["local_currency"]:
+        local = data["local_currency"]
+        currency_note += f", converted from {local} at fixed approximate rates"
+        rate = PER_USD[data["currency"]] / PER_USD[local]
+        currency_note += f" (1 {local} = {rate:.4g} {data['currency']})"
+
     return {
         "questions_and_answers": state["qa"],
         "postings_analysed": data["postings"],
@@ -314,7 +333,8 @@ def build_run_notes(state: State):
         "searches": state["searches"],
         "assumptions": [
             "Mock data, not live Adzuna results",
-            f"Currency assumed to be {data['currency']}; pay below 500 treated as hourly (x2080)",
+            currency_note,
+            "Pay below 500 in the local currency is treated as hourly (x2080)",
             "Descriptions are snippets, so skill counts are a minimum",
             "Duplicates are removed by id only, so reposts with new ids are counted again",
         ],
