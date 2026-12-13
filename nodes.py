@@ -116,15 +116,14 @@ def ask_user(state: State):
     return {"qa": state["qa"] + [turn]}  # keep earlier turns too
 
 
-def stop_unclear(state: State):
-    message = "The request is still unclear after several questions, so no brief was written. "
-    message += "Please start again with a specific role and location."
-    return {"brief": {}, "markdown": message}
-
-
-def stop_unsupported(state: State):
-    message = "There is no job data for that country, so no brief was written. "
-    message += "Supported country codes: " + ", ".join(CURRENCY) + "."
+def stop(state: State):
+    """End without a brief, and say why."""
+    if state.get("country") == "unsupported":
+        message = "There is no job data for that country, so no brief was written. "
+        message += "Supported country codes: " + ", ".join(CURRENCY) + "."
+    else:
+        message = "The request is still unclear after several questions, so no brief was written. "
+        message += "Please start again with a specific role and location."
     return {"brief": {}, "markdown": message}
 
 
