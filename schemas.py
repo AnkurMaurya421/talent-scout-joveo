@@ -6,7 +6,13 @@ from typing import Annotated, List, Literal, TypedDict
 from pydantic import BaseModel, Field
 
 
+# Lists of allowed values that more than one class uses.
+Country = Literal["in", "us", "gb", "ca", "au", "de", "fr", "sg"]
+Outlook = Literal["Favourable", "Competitive", "Hard to fill"]
+
+
 class State(TypedDict):
+    # Input and clarification
     request: str  # the user's raw text
     role: str  # extracted from the request
     location: str
@@ -14,15 +20,21 @@ class State(TypedDict):
     currency: str  # what to show salaries in; empty means the country's own
     qa: list  # clarifying questions and the user's answers
     questions: List[str]  # empty means the request is clear
+
+    # Search plan and fetching
     search_plan: dict
     plan_approved: bool  # True once the user accepts the plan
     searches: list  # every tool call made, for the run notes
     search_results: list  # raw jobs from the latest search
     postings: list  # unique jobs collected so far
     attempts: int
+
+    # Analysis
     # Batches run in parallel; operator.add joins their lists instead of overwriting.
     skill_results: Annotated[list, operator.add]  # one list of skills per posting
     analysis: dict
+
+    # Output
     brief: dict
     markdown: str
 
@@ -35,7 +47,7 @@ class SkillBatch(TypedDict):
 class RequestCheck(BaseModel):
     role: str = Field(description="Singular job title from the request or answers, empty if not given")
     location: str = Field(description="City or state from the request or answers, empty if not given")
-    country: Literal["in", "us", "gb", "ca", "au", "de", "fr", "sg"]
+    country: Country
     currency: Literal["", "INR", "USD", "GBP", "CAD", "AUD", "EUR", "SGD"] = Field(
         description="Currency the user asked to see salaries in, empty if they did not say")
     questions: List[str] = Field(description="1-3 questions if anything is still ambiguous, else empty", max_length=3)
@@ -48,7 +60,7 @@ class SearchPlan(BaseModel):
         max_length=3,
     )
     where: str = Field(description="City or state to search, empty for the whole country")
-    country: Literal["in", "us", "gb", "ca", "au", "de", "fr", "sg"]
+    country: Country
 
 
 class PostingSkills(BaseModel):
@@ -72,7 +84,7 @@ class BriefDraft(BaseModel):
     findings: List[Finding] = Field(min_length=2, max_length=5)
     suggested_title: str = Field(description="Job title to put on the job ad, e.g. 'Data Analyst'")
     top_skills: List[str] = Field(max_length=5)
-    outlook: Literal["Favourable", "Competitive", "Hard to fill"]
+    outlook: Outlook
     outlook_reason: str = Field(description="One line")
 
 
@@ -92,7 +104,7 @@ class MarketBrief(BaseModel):
     summary: str
     insights: List[Insight]
     recommendations: Recommendations
-    outlook: Literal["Favourable", "Competitive", "Hard to fill", "Not assessed"]  # last one: no data
+    outlook: Literal[Outlook, "Not assessed"]  # "Not assessed": there was no data
     outlook_reason: str
     warnings: List[str]
     run_notes: dict
