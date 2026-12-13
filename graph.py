@@ -6,7 +6,7 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Command
+from langgraph.types import Command, Send
 
 import nodes
 from schemas import State
@@ -36,7 +36,17 @@ def route_after_collect(state: State):
     retries_left = state["attempts"] <= MAX_RETRIES  # first search + 2 retries
     if too_few and retries_left:
         return "search_jobs"
-    return "analyze_results"
+
+    # One Send per batch: each starts its own copy of extract_skills, all at the same time.
+    postings = state["postings"]
+    batches = []
+    for start in range(0, len(postings), nodes.BATCH_SIZE):
+        batch = postings[start:start + nodes.BATCH_SIZE]
+        batches.append(Send("extract_skills", {"batch": batch}))
+
+    if not batches:  # no postings, so no skills to extract
+        return "analyze_results"
+    return batches
 
 
 builder = StateGraph(State)
@@ -49,6 +59,7 @@ builder.add_node("generate_search_plan", nodes.generate_search_plan)
 builder.add_node("review_plan", nodes.review_plan)
 builder.add_node("search_jobs", nodes.search_jobs)
 builder.add_node("collect_results", nodes.collect_results)
+builder.add_node("extract_skills", nodes.extract_skills)
 builder.add_node("analyze_results", nodes.analyze_results)
 builder.add_node("validate_brief", nodes.validate_brief)
 builder.add_node("generate_output", nodes.generate_output)
@@ -61,7 +72,9 @@ builder.add_edge("stop_unclear", END)
 builder.add_edge("generate_search_plan", "review_plan")
 builder.add_conditional_edges("review_plan", route_after_review, ["review_plan", "search_jobs"])
 builder.add_edge("search_jobs", "collect_results")
-builder.add_conditional_edges("collect_results", route_after_collect, ["search_jobs", "analyze_results"])
+builder.add_conditional_edges("collect_results", route_after_collect,
+                              ["search_jobs", "extract_skills", "analyze_results"])
+builder.add_edge("extract_skills", "analyze_results")  # runs once, after every batch is done
 builder.add_edge("analyze_results", "validate_brief")
 builder.add_edge("validate_brief", "generate_output")
 builder.add_edge("generate_output", END)

@@ -10,7 +10,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.types import interrupt
 
 from schemas import (BatchSkills, BriefDraft, Insight, MarketBrief, Recommendations,
-                     RequestCheck, SearchPlan, State)
+                     RequestCheck, SearchPlan, SkillBatch, State)
 from tools import search_job_postings
 
 load_dotenv()
@@ -189,24 +189,18 @@ def yearly_salary(job):
     return pay
 
 
-def count_skills(postings):
-    """Ask the LLM for skills, a batch of postings at a time."""
-    skill_counts = Counter()
-    for start in range(0, len(postings), BATCH_SIZE):
-        batch = postings[start:start + BATCH_SIZE]
+def extract_skills(state: SkillBatch):
+    """Ask the LLM for the skills in one batch. Batches run in parallel."""
+    lines = []
+    for number, job in enumerate(state["batch"]):
+        lines.append(f"{number}. {job['title']}: {job.get('description', '')}")
+    text = "\n".join(lines)
 
-        lines = []
-        for number, job in enumerate(batch):
-            lines.append(f"{number}. {job['title']}: {job.get('description', '')}")
-        text = "\n".join(lines)
-
-        result = ask_llm(BatchSkills, f"""List the skills each posting explicitly names.
+    result = ask_llm(BatchSkills, f"""List the skills each posting explicitly names.
 Use one standard spelling (e.g. "PostgreSQL", not "Postgres"). Do not guess.
 
 {text}""")
-        for posting in result.postings:
-            skill_counts.update(set(posting.skills))  # set: count once per posting
-    return skill_counts
+    return {"skill_results": [posting.skills for posting in result.postings]}
 
 
 def remove_outliers(salaries):
@@ -236,7 +230,10 @@ def salary_summary(salaries):
 
 def analyze_results(state: State):
     postings = state["postings"]
-    skill_counts = count_skills(postings)
+
+    skill_counts = Counter()
+    for skills in state["skill_results"]:
+        skill_counts.update(set(skills))  # set: count once per posting
 
     salaries = []
     employers = Counter()

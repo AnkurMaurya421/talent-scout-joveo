@@ -1,6 +1,7 @@
 """Graph state and the Pydantic schemas the LLM must fill."""
 
-from typing import List, Literal, TypedDict
+import operator
+from typing import Annotated, List, Literal, TypedDict
 
 from pydantic import BaseModel, Field
 
@@ -18,9 +19,16 @@ class State(TypedDict):
     search_results: list  # raw jobs from the latest search
     postings: list  # unique jobs collected so far
     attempts: int
+    # Batches run in parallel; operator.add joins their lists instead of overwriting.
+    skill_results: Annotated[list, operator.add]  # one list of skills per posting
     analysis: dict
     brief: dict
     markdown: str
+
+
+class SkillBatch(TypedDict):
+    """The input of one parallel `extract_skills` run."""
+    batch: list  # up to 50 postings
 
 
 class RequestCheck(BaseModel):
