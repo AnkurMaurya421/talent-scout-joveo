@@ -6,6 +6,7 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.store.memory import InMemoryStore
 from langgraph.types import Command, Send
 
 import nodes
@@ -79,8 +80,9 @@ builder.add_edge("analyze_results", "validate_brief")
 builder.add_edge("validate_brief", "generate_output")
 builder.add_edge("generate_output", END)
 
-# The checkpointer saves the state, so a paused run can continue.
-graph = builder.compile(checkpointer=MemorySaver())
+# The checkpointer saves the state of one run, so a paused run can continue.
+# The store keeps user preferences across runs. Both are lost when the app restarts.
+graph = builder.compile(checkpointer=MemorySaver(), store=InMemoryStore())
 
 
 if __name__ == "__main__":

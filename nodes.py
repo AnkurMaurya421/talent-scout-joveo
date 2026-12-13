@@ -6,7 +6,9 @@ from statistics import median, quantiles
 from typing import Any
 
 from dotenv import load_dotenv
+from langchain_core.runnables import RunnableConfig
 from langchain_openai import ChatOpenAI
+from langgraph.store.base import BaseStore
 from langgraph.types import interrupt
 
 from schemas import (BatchSkills, BriefDraft, Insight, MarketBrief, Recommendations,
@@ -57,7 +59,7 @@ def input_request(state: State):
     return {"qa": [], "searches": [], "postings": [], "attempts": 0}
 
 
-def check_input(state: State):
+def check_input(state: State, config: RunnableConfig, *, store: BaseStore):
     check = ask_llm(RequestCheck, f"""You check a hiring request before a job market search.
 Request: {state['request']!r}
 Questions already asked and answers: {state['qa']}
@@ -81,12 +83,23 @@ When both role and location are clear, return an empty list of questions.""")
     if check.questions:  # unclear: just ask
         return {"questions": check.questions}
 
+    # Long-term memory: remember the currency this user asked for, across runs.
+    user_id = config.get("configurable", {}).get("user_id", "default")
+    namespace = ("preferences", user_id)
+    currency = check.currency
+    if currency:  # named now: save it
+        store.put(namespace, "currency", {"value": currency})
+    else:  # not named: use the saved one, if any
+        saved = store.get(namespace, "currency")
+        if saved:
+            currency = saved.value["value"]
+
     return {  # clear: save what we understood
         "questions": [],
         "role": check.role,
         "location": check.location,
         "country": check.country,
-        "currency": check.currency,
+        "currency": currency,
     }
 
 
@@ -113,6 +126,7 @@ def review_plan(state: State):
         "Search plan:",
         f"  Job titles: {', '.join(plan['titles'])}",
         f"  Location: {plan['where'] or 'whole country'} ({plan['country']})",
+        f"  Salaries in: {state['currency'] or CURRENCY[plan['country']]}",
         "  If too few postings are found, the search is widened automatically.",
         "Type 'yes' to approve, or describe what to change.",
     ]

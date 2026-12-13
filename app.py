@@ -14,12 +14,17 @@ st.title("Talent Market Scout")
 st.caption("Demo: the job postings are mock data, not live Adzuna results.")
 
 # Streamlit reruns this whole file after every click, so we keep things in session_state.
+if "user_id" not in st.session_state:
+    st.session_state.user_id = str(uuid.uuid4())  # stays for the visit: saved preferences use it
 if "thread_id" not in st.session_state:
     st.session_state.thread_id = str(uuid.uuid4())  # each visitor gets their own run
     st.session_state.messages = []  # the chat shown on the page
     st.session_state.result = None  # what the graph returned last
 
-config: RunnableConfig = {"configurable": {"thread_id": st.session_state.thread_id}}
+config: RunnableConfig = {"configurable": {
+    "thread_id": st.session_state.thread_id,  # one search
+    "user_id": st.session_state.user_id,  # all searches in this visit
+}}
 result = st.session_state.result
 
 for message in st.session_state.messages:
@@ -31,7 +36,7 @@ if result is not None and "__interrupt__" not in result:  # the run has finished
         st.download_button("Download JSON", json.dumps(result["brief"], indent=2), "brief.json")
     st.download_button("Download Markdown", result["markdown"], "brief.md")
     if st.button("New search"):
-        st.session_state.clear()
+        del st.session_state.thread_id  # a new run starts, user_id is kept
         st.rerun()
 else:
     text = st.chat_input("What are you hiring for?" if result is None else "Your answer")
