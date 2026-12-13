@@ -1,15 +1,13 @@
 """One function per graph node. The LLM reads and writes text; code does the maths."""
 
 import os
-from collections import Counter
+from collections import Counter  # counts how often each item appears
 from statistics import median, quantiles
-from typing import Literal, Type, TypeVar, cast
+from typing import Any
 
 from dotenv import load_dotenv
-from langchain_core.messages import AIMessage
 from langchain_openai import ChatOpenAI
 from langgraph.types import interrupt
-from pydantic import BaseModel
 
 from schemas import (BatchSkills, BriefDraft, Insight, MarketBrief, Recommendations,
                      RequestCheck, SearchPlan, State)
@@ -22,12 +20,11 @@ BATCH_SIZE = 50
 CURRENCY = {"in": "INR", "us": "USD", "gb": "GBP", "ca": "CAD", "au": "AUD", "de": "EUR", "fr": "EUR", "sg": "SGD"}
 
 
-Schema = TypeVar("Schema", bound=BaseModel)
-
-
-def ask_llm(schema: Type[Schema], prompt: str) -> Schema:
-    """LLM call that returns a validated Pydantic object (retried if malformed)."""
-    return cast(Schema, llm.with_structured_output(schema).with_retry(stop_after_attempt=2).invoke(prompt))
+def ask_llm(schema, prompt) -> Any:
+    """Ask the LLM, and get the answer back as a `schema` object."""
+    model = llm.with_structured_output(schema)
+    model = model.with_retry(stop_after_attempt=2)  # try again if the answer is malformed
+    return model.invoke(prompt)
 
 
 def input_request(state: State):
@@ -53,16 +50,22 @@ These are already clear, never ask to narrow them further:
 A clear answer settles that point: never ask about it again.
 Only if an answer is vague ("not sure", "anything"), ask that point again.
 When both role and location are clear, return an empty list of questions.""")
-    update: dict = {"questions": check.questions}
-    if not check.questions:
-        update.update(role=check.role, location=check.location, country=check.country)
-    return update
+
+    if check.questions:  # unclear: just ask
+        return {"questions": check.questions}
+
+    return {  # clear: save what we understood
+        "questions": [],
+        "role": check.role,
+        "location": check.location,
+        "country": check.country,
+    }
 
 
 def ask_user(state: State):
-    answers = interrupt(state["questions"])  # pauses here; resumes with a list of answers
-    new = [{"question": q, "answer": a} for q, a in zip(state["questions"], answers)]
-    return {"qa": state["qa"] + new}
+    reply = interrupt(state["questions"])  # show questions, wait for the reply
+    turn = {"asked": state["questions"], "reply": reply}
+    return {"qa": state["qa"] + [turn]}  # keep earlier turns too
 
 
 def generate_search_plan(state: State):
@@ -80,67 +83,139 @@ Use a title from the plan, unchanged, as `what`."""
 Searches already made: {state['searches']}
 Try another title, or a wider location (empty `where` means the whole country)."""
 
-    reply = llm.bind_tools([search_job_postings], tool_choice="any").invoke(prompt)
+    # tool_choice="any" means the LLM must call the tool.
+    model = llm.bind_tools([search_job_postings], tool_choice="any")
+    reply: Any = model.invoke(prompt)
 
-    jobs, searches = [], []
-    for call in cast(AIMessage, reply).tool_calls:
-        result = search_job_postings.invoke(call["args"])
-        jobs += result["jobs"]
-        searches.append({**call["args"], "found": len(result["jobs"]), "error": result["error"]})
-    return {"search_results": jobs, "searches": state["searches"] + searches, "attempts": state["attempts"] + 1}
+    jobs = []
+    searches = state["searches"]
+    # The LLM only says which searches it wants. We run them here.
+    for call in reply.tool_calls:
+        arguments = call["args"]  # what, where, country
+        result = search_job_postings.invoke(arguments)
+        jobs = jobs + result["jobs"]
+
+        record = {
+            "what": arguments["what"],
+            "where": arguments["where"],
+            "country": arguments["country"],
+            "found": len(result["jobs"]),
+            "error": result["error"],
+        }
+        searches = searches + [record]
+
+    return {"search_results": jobs, "searches": searches, "attempts": state["attempts"] + 1}
 
 
 def collect_results(state: State):
-    # Same id = same posting.
-    unique = {job["id"]: job for job in state["postings"] + state["search_results"]}
-    return {"postings": list(unique.values())}
+    # A dictionary keeps one value per key, so the same id is stored only once.
+    jobs_by_id = {}
+    for job in state["postings"] + state["search_results"]:
+        jobs_by_id[job["id"]] = job
+    return {"postings": list(jobs_by_id.values())}
 
 
-def _annual_salary(job):
-    values = [v for v in (job.get("salary_min"), job.get("salary_max")) if v]
-    if not values or job.get("salary_is_predicted") == "1":
+def yearly_salary(job):
+    """One yearly figure for a job, or None if it has no usable pay."""
+    if job.get("salary_is_predicted") == "1":  # Adzuna's guess, not the employer's figure
         return None
-    pay = sum(values) / len(values)
-    return pay * 2080 if pay < 500 else pay  # small numbers are hourly rates
+
+    low = job.get("salary_min")
+    high = job.get("salary_max")
+    if low and high:
+        pay = (low + high) / 2
+    elif low:
+        pay = low
+    elif high:
+        pay = high
+    else:
+        return None
+
+    if pay < 500:  # a number this small is an hourly rate
+        pay = pay * 2080  # working hours in a year
+    return pay
 
 
-def analyze_results(state: State):
-    postings = state["postings"]
-
-    skills = Counter()
+def count_skills(postings):
+    """Ask the LLM for skills, a batch of postings at a time."""
+    skill_counts = Counter()
     for start in range(0, len(postings), BATCH_SIZE):
-        batch = postings[start : start + BATCH_SIZE]
-        text = "\n".join(f"{i}. {job['title']}: {job.get('description', '')}" for i, job in enumerate(batch))
+        batch = postings[start:start + BATCH_SIZE]
+
+        lines = []
+        for number, job in enumerate(batch):
+            lines.append(f"{number}. {job['title']}: {job.get('description', '')}")
+        text = "\n".join(lines)
+
         result = ask_llm(BatchSkills, f"""List the skills each posting explicitly names.
 Use one standard spelling (e.g. "PostgreSQL", not "Postgres"). Do not guess.
 
 {text}""")
-        for item in result.postings:
-            skills.update(set(item.skills))  # once per posting
+        for posting in result.postings:
+            skill_counts.update(set(posting.skills))  # set: count once per posting
+    return skill_counts
 
-    salaries = sorted(filter(None, map(_annual_salary, postings)))
-    salary = None
-    if salaries:
-        low, _, high = quantiles(salaries, n=4) if len(salaries) > 1 else salaries * 3
-        salary = {"median": round(median(salaries)), "p25": round(low), "p75": round(high)}
 
-    employers = Counter(job.get("company", {}).get("display_name", "Unknown") for job in postings)
-    dates = sorted(job["created"][:10] for job in postings if job.get("created"))
+def salary_summary(salaries):
+    """Median and the middle 50% (25th to 75th percentile)."""
+    if not salaries:
+        return None
 
-    return {"analysis": {
+    if len(salaries) == 1:
+        low = salaries[0]
+        high = salaries[0]
+    else:
+        quarters = quantiles(salaries, n=4)  # 25th, 50th, 75th percentile
+        low = quarters[0]
+        high = quarters[2]
+
+    return {"median": round(median(salaries)), "p25": round(low), "p75": round(high)}
+
+
+def analyze_results(state: State):
+    postings = state["postings"]
+    skill_counts = count_skills(postings)
+
+    salaries = []
+    employers = Counter()
+    dates = []
+    for job in postings:
+        pay = yearly_salary(job)
+        if pay is not None:
+            salaries.append(pay)
+
+        company = job.get("company", {})
+        employers[company.get("display_name", "Unknown")] += 1
+
+        if job.get("created"):
+            dates.append(job["created"][:10])  # first 10 characters: YYYY-MM-DD
+    dates.sort()
+
+    oldest = None
+    newest = None
+    if dates:
+        oldest = dates[0]
+        newest = dates[-1]
+
+    analysis = {
         "postings": len(postings),
-        "oldest": dates[0] if dates else None,
-        "newest": dates[-1] if dates else None,
+        "oldest": oldest,
+        "newest": newest,
         "top_employers": employers.most_common(5),
-        "top_skills": skills.most_common(10),
-        "salary": salary,
+        "top_skills": skill_counts.most_common(10),
+        "salary": salary_summary(salaries),
         "salary_postings": len(salaries),
         "currency": CURRENCY[state["country"]],
-    }}
+    }
+    return {"analysis": analysis}
 
 
-def _confidence(count: int) -> Literal["High", "Medium", "Low"]:
-    return "High" if count >= 50 else "Medium" if count >= 15 else "Low"
+def confidence_tag(count):
+    if count >= 50:
+        return "High"
+    if count >= 15:
+        return "Medium"
+    return "Low"
 
 
 def validate_brief(state: State):
@@ -154,54 +229,79 @@ Outlook is about how hard it is to hire: Favourable = plenty of talent relative 
 Competitive = many employers chasing the same people, Hard to fill = scarce talent or high demand.
 If there are few or no postings, say so plainly.""")
 
+    # The salary band comes from our numbers, not from the LLM.
     salary = data["salary"]
-    band = f"{data['currency']} {salary['p25']:,} - {salary['p75']:,} per year" if salary else "Not enough pay data"
+    if salary:
+        band = f"{data['currency']} {salary['p25']:,} - {salary['p75']:,} per year"
+    else:
+        band = "Not enough pay data"
 
+    insights = []
+    for finding in draft.findings:
+        # The LLM cannot claim more postings than we have.
+        count = min(finding.postings_behind, data["postings"])
+        insight = Insight(text=finding.text, postings_behind=count, confidence=confidence_tag(count))
+        insights.append(insight)
+
+    recommendations = Recommendations(
+        job_title=draft.suggested_title,
+        salary_band=band,
+        top_skills=draft.top_skills,
+    )
+
+    run_notes = {
+        "questions_and_answers": state["qa"],
+        "postings_analysed": data["postings"],
+        "postings_with_salary": data["salary_postings"],
+        "searches": state["searches"],
+        "assumptions": [
+            "Mock data, not live Adzuna results",
+            f"Currency assumed to be {data['currency']}; pay below 500 treated as hourly (x2080)",
+            "Descriptions are snippets, so skill counts are a minimum",
+            "Duplicates are removed by id only, so reposts with new ids are counted again",
+        ],
+    }
+
+    # Pydantic checks every field here, and raises an error if one is wrong.
     brief = MarketBrief(
         summary=draft.summary,
-        insights=[
-            Insight(
-                text=f.text,
-                postings_behind=min(f.postings_behind, data["postings"]),
-                confidence=_confidence(min(f.postings_behind, data["postings"])),
-            )
-            for f in draft.findings
-        ],
-        recommendations=Recommendations(
-            job_title=draft.suggested_title, salary_band=band, top_skills=draft.top_skills
-        ),
+        insights=insights,
+        recommendations=recommendations,
         outlook=draft.outlook,
         outlook_reason=draft.outlook_reason,
-        run_notes={
-            "questions_and_answers": state["qa"],
-            "postings_analysed": data["postings"],
-            "postings_with_salary": data["salary_postings"],
-            "searches": state["searches"],
-            "assumptions": [
-                "Mock data, not live Adzuna results",
-                f"Currency assumed to be {data['currency']}; pay below 500 treated as hourly (x2080)",
-                "Descriptions are snippets, so skill counts are a minimum",
-                "Duplicates are removed by id only, so reposts with new ids are counted again",
-            ],
-        },
+        run_notes=run_notes,
     )
-    return {"brief": brief.model_dump()}
+    return {"brief": brief.model_dump()}  # model_dump: object -> dictionary
 
 
 def generate_output(state: State):
-    b, rec = state["brief"], state["brief"]["recommendations"]
-    lines = [
-        f"# Market brief: {state['role']}, {state['location']}",
-        "", b["summary"],
-        "", "## Insights",
-        *[f"- [{i['confidence']}] {i['text']} ({i['postings_behind']} postings)" for i in b["insights"]],
-        "", "## Recommendations",
-        f"- Job title: {rec['job_title']}",
-        f"- Salary band: {rec['salary_band']}",
-        f"- Top skills: {', '.join(rec['top_skills'])}",
-        "", "## Hiring outlook",
-        f"**{b['outlook']}**: {b['outlook_reason']}",
-        "", "## Run notes",
-        *[f"- {key}: {value}" for key, value in b["run_notes"].items()],
-    ]
+    brief = state["brief"]
+    advice = brief["recommendations"]
+    skills = ", ".join(advice["top_skills"])
+
+    lines = []
+    lines.append(f"# Market brief: {state['role']}, {state['location']}")
+    lines.append("")
+    lines.append(brief["summary"])
+
+    lines.append("")
+    lines.append("## Insights")
+    for insight in brief["insights"]:
+        lines.append(f"- [{insight['confidence']}] {insight['text']} ({insight['postings_behind']} postings)")
+
+    lines.append("")
+    lines.append("## Recommendations")
+    lines.append(f"- Job title: {advice['job_title']}")
+    lines.append(f"- Salary band: {advice['salary_band']}")
+    lines.append(f"- Top skills: {skills}")
+
+    lines.append("")
+    lines.append("## Hiring outlook")
+    lines.append(f"**{brief['outlook']}**: {brief['outlook_reason']}")
+
+    lines.append("")
+    lines.append("## Run notes")
+    for key, value in brief["run_notes"].items():
+        lines.append(f"- {key}: {value}")
+
     return {"markdown": "\n".join(lines)}

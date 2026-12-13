@@ -26,13 +26,15 @@ class RequestCheck(BaseModel):
     role: str = Field(description="Singular job title from the request or answers, empty if not given")
     location: str = Field(description="City or state from the request or answers, empty if not given")
     country: Literal["in", "us", "gb", "ca", "au", "de", "fr", "sg"]
-    questions: List[str] = Field(
-        description="1-3 questions if anything is still ambiguous, else empty", max_length=3
-    )
+    questions: List[str] = Field(description="1-3 questions if anything is still ambiguous, else empty", max_length=3)
 
 
 class SearchPlan(BaseModel):
-    titles: List[str] = Field(description="Plain job titles only (no location, no words like 'jobs'). The role itself first, then up to 2 variants", min_length=1, max_length=3)
+    titles: List[str] = Field(
+        description="Plain job titles only (no location, no words like 'jobs'). The role itself first, then up to 2 variants",
+        min_length=1,
+        max_length=3,
+    )
     where: str = Field(description="Location to search")
 
 

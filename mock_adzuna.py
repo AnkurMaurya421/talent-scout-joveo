@@ -36,20 +36,32 @@ def _job(n, title, where, salary=(None, None), company=None):
 
 
 def _jobs_for(what, where):
-    if what == "data analyst":
-        return json.loads(FIXTURE.read_text(encoding="utf-8"))["results"]
+    jobs = []
+
+    if what == "data analyst":  # the real saved response
+        text = FIXTURE.read_text(encoding="utf-8")
+        return json.loads(text)["results"]
 
     if what == "software engineer":  # large
-        return [_job(n, "Software Engineer", where, (800000 + n * 1000, 1500000 + n * 1000)) for n in range(260)]
+        for n in range(260):
+            salary = (800000 + n * 1000, 1500000 + n * 1000)
+            jobs.append(_job(n, "Software Engineer", where, salary))
 
-    if what == "cobol developer":  # few, more when broadened (where="")
-        return [_job(n, "COBOL Developer", where or "India") for n in range(20 if not where else 5)]
+    elif what == "cobol developer":  # few, more when broadened (where="")
+        if where:
+            for n in range(5):
+                jobs.append(_job(n, "COBOL Developer", where))
+        else:
+            for n in range(20):
+                jobs.append(_job(n, "COBOL Developer", "India"))
 
-    if what == "engineer":  # mixed roles
+    elif what == "engineer":  # mixed roles
         titles = ["Software Engineer", "Civil Engineer", "Mechanical Engineer"]
-        return [_job(n, titles[n % 3], where, (70000, 110000)) for n in range(30)]
+        for n in range(30):
+            title = titles[n % 3]  # % 3 takes turns: 0, 1, 2, 0, 1, 2...
+            jobs.append(_job(n, title, where, (70000, 110000)))
 
-    if what == "nurse":  # messy salary
+    elif what == "nurse":  # messy salary
         salaries = [
             (None, None),    # missing
             (28, 42),        # hourly
@@ -57,15 +69,22 @@ def _jobs_for(what, where):
             (65000, None),   # min only
             (72000, 72000),  # single figure
         ]
-        return [_job(n, "Nurse", where, salaries[n % 5]) for n in range(25)]
+        for n in range(25):
+            jobs.append(_job(n, "Nurse", where, salaries[n % 5]))
 
-    if what == "sales executive":  # duplicates
-        jobs = [_job(n, "Sales Executive", where, company=f"Company {n}") for n in range(20)]
-        same_id = jobs[:5]
-        new_id = [{**job, "id": job["id"] + "-repost"} for job in jobs[5:10]]
-        return jobs + same_id + new_id
+    elif what == "sales executive":  # duplicates
+        for n in range(20):
+            jobs.append(_job(n, "Sales Executive", where, company=f"Company {n}"))
 
-    return []  # unknown role: nothing found
+        for job in jobs[:5]:  # same id again
+            jobs.append(job)
+
+        for job in jobs[5:10]:  # same job, new id
+            repost = job.copy()
+            repost["id"] = job["id"] + "-repost"
+            jobs.append(repost)
+
+    return jobs  # empty for an unknown role
 
 
 def search_jobs(what, where="", country="in", page=1, results_per_page=50):
