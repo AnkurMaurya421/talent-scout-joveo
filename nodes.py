@@ -17,6 +17,7 @@ load_dotenv()
 llm = ChatOpenAI(model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"), temperature=0, max_retries=2)
 
 BATCH_SIZE = 50
+FEW_POSTINGS = 15  # below this the data is too thin to trust
 CURRENCY = {"in": "INR", "us": "USD", "gb": "GBP", "ca": "CAD", "au": "AUD", "de": "EUR", "fr": "EUR", "sg": "SGD"}
 
 
@@ -226,6 +227,10 @@ def build_warnings(state: State):
     if failed:
         warnings.append(f"{len(failed)} of {len(state['searches'])} searches failed: {failed[0]['error']}")
 
+    count = state["analysis"]["postings"]
+    if count < FEW_POSTINGS:
+        warnings.append(f"Only {count} postings found after {state['attempts']} search rounds. Treat this as directional only.")
+
     return warnings
 
 
@@ -245,14 +250,22 @@ def build_run_notes(state: State):
     }
 
 
-def failed_brief(state: State):
-    """Nothing could be fetched: write this ourselves, so the LLM cannot guess."""
+def empty_brief(state: State):
+    """No postings: write the brief ourselves, so the LLM cannot fill the gap with guesses."""
+    search_failed = any(search["error"] for search in state["searches"])
+    if search_failed:
+        summary = "Job data could not be fetched, so the market could not be assessed. Please try again later."
+        reason = "The job search failed"
+    else:
+        summary = f"No postings were found for {state['role']} in {state['location']}. Try another title or a wider location."
+        reason = "No postings to judge from"
+
     brief = MarketBrief(
-        summary="Job data could not be fetched, so the market could not be assessed. Please try again later.",
+        summary=summary,
         insights=[],
         recommendations=Recommendations(job_title=state["role"], salary_band="Not enough pay data", top_skills=[]),
         outlook="Not assessed",
-        outlook_reason="The job search failed",
+        outlook_reason=reason,
         warnings=build_warnings(state),
         run_notes=build_run_notes(state),
     )
@@ -261,9 +274,8 @@ def failed_brief(state: State):
 
 def validate_brief(state: State):
     data = state["analysis"]
-    search_failed = any(search["error"] for search in state["searches"])
-    if data["postings"] == 0 and search_failed:
-        return {"brief": failed_brief(state)}
+    if data["postings"] == 0:
+        return {"brief": empty_brief(state)}
 
     draft = ask_llm(BriefDraft, f"""Write a talent market brief for {state['role']} in {state['location']}.
 Use only these numbers, never invent any: {data}
@@ -325,6 +337,8 @@ def generate_output(state: State):
 
     lines.append("")
     lines.append("## Insights")
+    if not brief["insights"]:
+        lines.append("- None: there are no postings to analyse.")
     for insight in brief["insights"]:
         lines.append(f"- [{insight['confidence']}] {insight['text']} ({insight['postings_behind']} postings)")
 
@@ -332,7 +346,7 @@ def generate_output(state: State):
     lines.append("## Recommendations")
     lines.append(f"- Job title: {advice['job_title']}")
     lines.append(f"- Salary band: {advice['salary_band']}")
-    lines.append(f"- Top skills: {skills}")
+    lines.append(f"- Top skills: {skills or 'none found'}")
 
     lines.append("")
     lines.append("## Hiring outlook")
