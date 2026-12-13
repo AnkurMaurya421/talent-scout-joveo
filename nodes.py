@@ -11,8 +11,8 @@ from langchain_openai import ChatOpenAI
 from langgraph.store.base import BaseStore
 from langgraph.types import interrupt
 
-from schemas import (BatchSkills, BriefDraft, Insight, MarketBrief, Recommendations,
-                     RequestCheck, SearchPlan, SkillBatch, State)
+from schemas import (BatchSkills, BriefDraft, Insight, MarketBrief, PlanChange,
+                     Recommendations, RequestCheck, SearchPlan, SkillBatch, State)
 from tools import search_job_postings
 
 load_dotenv()
@@ -23,9 +23,16 @@ backup_llm = ChatOpenAI(model=os.getenv("FALLBACK_MODEL", "gpt-4o"), temperature
 BATCH_SIZE = 50
 APPROVE_WORDS = ["", "yes", "y", "ok", "approve"]
 FEW_POSTINGS = 15  # below this the data is too thin to trust
-CURRENCY = {"in": "INR", "us": "USD", "gb": "GBP", "ca": "CAD", "au": "AUD", "de": "EUR", "fr": "EUR", "sg": "SGD"}
+CURRENCY = {
+    "at": "EUR", "au": "AUD", "be": "EUR", "br": "BRL", "ca": "CAD", "ch": "CHF", "de": "EUR",
+    "es": "EUR", "fr": "EUR", "gb": "GBP", "in": "INR", "it": "EUR", "mx": "MXN", "nl": "EUR",
+    "nz": "NZD", "pl": "PLN", "sg": "SGD", "us": "USD", "za": "ZAR",
+}
 # How much of each currency one US dollar buys. Fixed, approximate rates.
-PER_USD = {"USD": 1, "INR": 90, "GBP": 0.75, "CAD": 1.38, "AUD": 1.50, "EUR": 0.86, "SGD": 1.30}
+PER_USD = {
+    "USD": 1, "AUD": 1.50, "BRL": 5.4, "CAD": 1.38, "CHF": 0.80, "EUR": 0.86, "GBP": 0.75,
+    "INR": 90, "MXN": 18, "NZD": 1.70, "PLN": 3.7, "SGD": 1.30, "ZAR": 17.5,
+}
 
 
 def ask_llm(schema, prompt) -> Any:
@@ -80,6 +87,10 @@ A clear answer settles that point: never ask about it again.
 Only if an answer is vague ("not sure", "anything"), ask that point again.
 When both role and location are clear, return an empty list of questions.""")
 
+    # Only when a place was named: without one, the country is just a guess and we ask.
+    if check.country == "unsupported" and check.location:  # no job data there
+        return {"questions": [], "country": "unsupported"}
+
     if check.questions:  # unclear: just ask
         return {"questions": check.questions}
 
@@ -115,6 +126,12 @@ def stop_unclear(state: State):
     return {"brief": {}, "markdown": message}
 
 
+def stop_unsupported(state: State):
+    message = "There is no job data for that country, so no brief was written. "
+    message += "Supported country codes: " + ", ".join(CURRENCY) + "."
+    return {"brief": {}, "markdown": message}
+
+
 def generate_search_plan(state: State):
     plan = ask_llm(SearchPlan, f"Plan a job postings search for a {state['role']} in {state['location']} (country code {state['country']}).")
     return {"search_plan": plan.model_dump()}
@@ -135,9 +152,14 @@ def review_plan(state: State):
     if reply.strip().lower() in APPROVE_WORDS:
         return {"plan_approved": True}
 
-    new_plan = ask_llm(SearchPlan, f"""Change this job search plan as the user asks. Keep everything else.
+    new_plan = ask_llm(PlanChange, f"""Change this job search plan as the user asks. Keep everything else.
 Plan: {plan}
-User's change: {reply!r}""")
+User's change: {reply!r}
+If the new location is in a country that is not an allowed value, set country to "unsupported".
+Never put a place under the wrong country.""")
+
+    if new_plan.country == "unsupported":
+        return {"plan_approved": False, "country": "unsupported"}
 
     return {  # not approved yet: the changed plan is shown again
         "plan_approved": False,

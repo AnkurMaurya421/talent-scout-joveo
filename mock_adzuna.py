@@ -23,8 +23,10 @@ ROLES = {
 # Half of the mentions use another spelling, to test that variants are merged.
 OTHER_SPELLING = {"PostgreSQL": "Postgres", "Kubernetes": "K8s", "AutoCAD": "Auto CAD"}
 # A typical yearly salary in each country's own currency
-TYPICAL_PAY = {"in": 1000000, "us": 100000, "gb": 55000, "ca": 95000,
-               "au": 120000, "de": 65000, "fr": 55000, "sg": 90000}
+TYPICAL_PAY = {"at": 55000, "au": 120000, "be": 55000, "br": 120000, "ca": 95000,
+               "ch": 110000, "de": 65000, "es": 40000, "fr": 55000, "gb": 55000,
+               "in": 1000000, "it": 40000, "mx": 500000, "nl": 60000, "nz": 95000,
+               "pl": 150000, "sg": 90000, "us": 100000, "za": 600000}
 
 
 class AdzunaError(Exception):

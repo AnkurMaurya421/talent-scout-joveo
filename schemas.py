@@ -7,7 +7,9 @@ from pydantic import BaseModel, Field
 
 
 # Lists of allowed values that more than one class uses.
-Country = Literal["in", "us", "gb", "ca", "au", "de", "fr", "sg"]
+# The 19 countries Adzuna's search supports
+Country = Literal["at", "au", "be", "br", "ca", "ch", "de", "es", "fr", "gb",
+                  "in", "it", "mx", "nl", "nz", "pl", "sg", "us", "za"]
 Outlook = Literal["Favourable", "Competitive", "Hard to fill"]
 
 
@@ -47,20 +49,31 @@ class SkillBatch(TypedDict):
 class RequestCheck(BaseModel):
     role: str = Field(description="Singular job title from the request or answers, empty if not given")
     location: str = Field(description="City or state from the request or answers, empty if not given")
-    country: Country
-    currency: Literal["", "INR", "USD", "GBP", "CAD", "AUD", "EUR", "SGD"] = Field(
+    country: Literal[Country, "unsupported"] = Field(
+        description="Country of the location. 'unsupported' only if it is clearly in a country not listed")
+    currency: Literal["", "AUD", "BRL", "CAD", "CHF", "EUR", "GBP", "INR",
+                      "MXN", "NZD", "PLN", "SGD", "USD", "ZAR"] = Field(
         description="Currency the user asked to see salaries in, empty if they did not say")
     questions: List[str] = Field(description="1-3 questions if anything is still ambiguous, else empty", max_length=3)
 
 
-class SearchPlan(BaseModel):
+class SearchTerms(BaseModel):
     titles: List[str] = Field(
         description="Plain job titles only (no location, no words like 'jobs'). The role itself first, then up to 2 variants",
         min_length=1,
         max_length=3,
     )
     where: str = Field(description="City or state to search, empty for the whole country")
+
+
+class SearchPlan(SearchTerms):
     country: Country
+
+
+class PlanChange(SearchTerms):
+    """A plan edited by the user, who may name a country Adzuna does not cover."""
+    country: Literal[Country, "unsupported"] = Field(
+        description="Country of `where`. 'unsupported' if that place is in a country not listed, e.g. Japan")
 
 
 class PostingSkills(BaseModel):
