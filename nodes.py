@@ -17,6 +17,7 @@ load_dotenv()
 llm = ChatOpenAI(model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"), temperature=0, max_retries=2)
 
 BATCH_SIZE = 50
+APPROVE_WORDS = ["", "yes", "y", "ok", "approve"]
 FEW_POSTINGS = 15  # below this the data is too thin to trust
 CURRENCY = {"in": "INR", "us": "USD", "gb": "GBP", "ca": "CAD", "au": "AUD", "de": "EUR", "fr": "EUR", "sg": "SGD"}
 
@@ -76,8 +77,35 @@ def stop_unclear(state: State):
 
 
 def generate_search_plan(state: State):
-    plan = ask_llm(SearchPlan, f"Plan a job postings search for a {state['role']} in {state['location']}.")
+    plan = ask_llm(SearchPlan, f"Plan a job postings search for a {state['role']} in {state['location']} (country code {state['country']}).")
     return {"search_plan": plan.model_dump()}
+
+
+def review_plan(state: State):
+    plan = state["search_plan"]
+    message = [
+        "Search plan:",
+        f"  Job titles: {', '.join(plan['titles'])}",
+        f"  Location: {plan['where'] or 'whole country'} ({plan['country']})",
+        "  If too few postings are found, the search is widened automatically.",
+        "Type 'yes' to approve, or describe what to change.",
+    ]
+    reply = interrupt(message)  # second pause: nothing is fetched until approved
+
+    if reply.strip().lower() in APPROVE_WORDS:
+        return {"plan_approved": True}
+
+    new_plan = ask_llm(SearchPlan, f"""Change this job search plan as the user asks. Keep everything else.
+Plan: {plan}
+User's change: {reply!r}""")
+
+    return {  # not approved yet: the changed plan is shown again
+        "plan_approved": False,
+        "search_plan": new_plan.model_dump(),
+        "role": new_plan.titles[0],  # keep the brief in line with the new plan
+        "location": new_plan.where or "the whole country",
+        "country": new_plan.country,
+    }
 
 
 def search_jobs(state: State):

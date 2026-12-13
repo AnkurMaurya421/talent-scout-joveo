@@ -25,6 +25,12 @@ def route_after_check(state: State):
     return "ask_user"
 
 
+def route_after_review(state: State):
+    if state["plan_approved"]:
+        return "search_jobs"
+    return "review_plan"  # show the changed plan again
+
+
 def route_after_collect(state: State):
     too_few = len(state["postings"]) < MIN_POSTINGS
     retries_left = state["attempts"] <= MAX_RETRIES  # first search + 2 retries
@@ -40,6 +46,7 @@ builder.add_node("check_input", nodes.check_input)
 builder.add_node("ask_user", nodes.ask_user)
 builder.add_node("stop_unclear", nodes.stop_unclear)
 builder.add_node("generate_search_plan", nodes.generate_search_plan)
+builder.add_node("review_plan", nodes.review_plan)
 builder.add_node("search_jobs", nodes.search_jobs)
 builder.add_node("collect_results", nodes.collect_results)
 builder.add_node("analyze_results", nodes.analyze_results)
@@ -51,7 +58,8 @@ builder.add_edge("input_request", "check_input")
 builder.add_conditional_edges("check_input", route_after_check, ["ask_user", "stop_unclear", "generate_search_plan"])
 builder.add_edge("ask_user", "check_input")  # check again until clear
 builder.add_edge("stop_unclear", END)
-builder.add_edge("generate_search_plan", "search_jobs")
+builder.add_edge("generate_search_plan", "review_plan")
+builder.add_conditional_edges("review_plan", route_after_review, ["review_plan", "search_jobs"])
 builder.add_edge("search_jobs", "collect_results")
 builder.add_conditional_edges("collect_results", route_after_collect, ["search_jobs", "analyze_results"])
 builder.add_edge("analyze_results", "validate_brief")

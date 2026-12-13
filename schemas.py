@@ -13,6 +13,7 @@ class State(TypedDict):
     qa: list  # clarifying questions and the user's answers
     questions: List[str]  # empty means the request is clear
     search_plan: dict
+    plan_approved: bool  # True once the user accepts the plan
     searches: list  # every tool call made, for the run notes
     search_results: list  # raw jobs from the latest search
     postings: list  # unique jobs collected so far
@@ -35,7 +36,8 @@ class SearchPlan(BaseModel):
         min_length=1,
         max_length=3,
     )
-    where: str = Field(description="Location to search")
+    where: str = Field(description="City or state to search, empty for the whole country")
+    country: Literal["in", "us", "gb", "ca", "au", "de", "fr", "sg"]
 
 
 class PostingSkills(BaseModel):
