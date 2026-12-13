@@ -62,10 +62,6 @@ def ask_for_searches(prompt, plan):
     return [{"what": plan["titles"][0], "where": plan["where"], "country": plan["country"]}]
 
 
-def input_request(state: State):
-    return {"qa": [], "searches": [], "postings": [], "attempts": 0}
-
-
 def check_input(state: State, config: RunnableConfig, *, store: BaseStore):
     check = ask_llm(RequestCheck, f"""You check a hiring request before a job market search.
 Request: {state['request']!r}

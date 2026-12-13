@@ -56,7 +56,6 @@ def route_after_collect(state: State):
 
 builder = StateGraph(State)
 
-builder.add_node("input_request", nodes.input_request)
 builder.add_node("check_input", nodes.check_input)
 builder.add_node("ask_user", nodes.ask_user)
 builder.add_node("stop_unclear", nodes.stop_unclear)
@@ -70,8 +69,7 @@ builder.add_node("analyze_results", nodes.analyze_results)
 builder.add_node("validate_brief", nodes.validate_brief)
 builder.add_node("generate_output", nodes.generate_output)
 
-builder.add_edge(START, "input_request")
-builder.add_edge("input_request", "check_input")
+builder.add_edge(START, "check_input")
 builder.add_conditional_edges("check_input", route_after_check, ["ask_user", "stop_unclear", "stop_unsupported", "generate_search_plan"])
 builder.add_edge("ask_user", "check_input")  # check again until clear
 builder.add_edge("stop_unclear", END)
@@ -94,8 +92,9 @@ graph = builder.compile(checkpointer=MemorySaver(), store=InMemoryStore())
 if __name__ == "__main__":
     config: RunnableConfig = {"configurable": {"thread_id": "1"}}  # which saved run to use
 
-    # Only `request` is known at the start; the nodes fill in the rest.
-    start: Any = {"request": input("What are you hiring for? ")}
+    # The request, plus empty starting values. The nodes fill in the rest.
+    request = input("What are you hiring for? ")
+    start: Any = {"request": request, "qa": [], "searches": [], "postings": [], "attempts": 0}
     result = graph.invoke(start, config)
 
     while "__interrupt__" in result:  # the graph is paused

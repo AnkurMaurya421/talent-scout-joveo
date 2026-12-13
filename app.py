@@ -44,7 +44,10 @@ else:
         st.chat_message("user").markdown(text)
 
         # First message starts the graph; later messages answer its pause.
-        step: Any = {"request": text} if result is None else Command(resume=text)
+        if result is None:  # the request, plus empty starting values
+            step: Any = {"request": text, "qa": [], "searches": [], "postings": [], "attempts": 0}
+        else:
+            step = Command(resume=text)
         with st.spinner("Working..."):
             result = graph.invoke(step, config)
 
