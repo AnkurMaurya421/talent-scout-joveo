@@ -69,6 +69,12 @@ def ask_user(state: State):
     return {"qa": state["qa"] + [turn]}  # keep earlier turns too
 
 
+def stop_unclear(state: State):
+    message = "The request is still unclear after several questions, so no brief was written. "
+    message += "Please start again with a specific role and location."
+    return {"brief": {}, "markdown": message}
+
+
 def generate_search_plan(state: State):
     plan = ask_llm(SearchPlan, f"Plan a job postings search for a {state['role']} in {state['location']}.")
     return {"search_plan": plan.model_dump()}
