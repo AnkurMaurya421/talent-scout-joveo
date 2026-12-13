@@ -9,6 +9,23 @@ from pathlib import Path
 FIXTURE = Path(__file__).parent / "fixtures" / "adzuna_response.json"
 _rate_limited = set()  # searches that have already failed once
 
+# search term: (job title, number of postings, four skills)
+# The 1st skill is in every posting, the 2nd in every 2nd, the 3rd in every 3rd, the 4th in every 4th.
+# So we know the right skill counts and can compare them with the brief.
+ROLES = {
+    "software engineer": ("Software Engineer", 260, ["Python", "SQL", "PostgreSQL", "Docker"]),
+    "software developer": ("Software Developer", 80, ["Java", "Git", "PostgreSQL", "React"]),
+    "devops engineer": ("DevOps Engineer", 70, ["AWS", "Kubernetes", "Terraform", "Linux"]),
+    "civil engineer": ("Civil Engineer", 60, ["AutoCAD", "Site Supervision", "Estimation", "STAAD Pro"]),
+    "mechanical engineer": ("Mechanical Engineer", 55, ["SolidWorks", "AutoCAD", "GD&T", "ANSYS"]),
+    "marketing manager": ("Marketing Manager", 40, ["SEO", "Google Analytics", "Content Strategy", "CRM"]),
+}
+# Half of the mentions use another spelling, to test that variants are merged.
+OTHER_SPELLING = {"PostgreSQL": "Postgres", "Kubernetes": "K8s", "AutoCAD": "Auto CAD"}
+# A typical yearly salary in each country's own currency
+TYPICAL_PAY = {"in": 1000000, "us": 100000, "gb": 55000, "ca": 95000,
+               "au": 120000, "de": 65000, "fr": 55000, "sg": 90000}
+
 
 class AdzunaError(Exception):
     def __init__(self, status):
@@ -16,11 +33,11 @@ class AdzunaError(Exception):
         self.status = status
 
 
-def _job(n, title, where, salary=(None, None), company=None):
+def _job(n, title, where, salary=(None, None), company=None, skills="Python, SQL, PostgreSQL, communication"):
     job = {
         "id": f"mock-{title}-{n}",
         "title": title,
-        "description": f"We are hiring a {title}. Skills: Python, SQL, PostgreSQL, communication…",
+        "description": f"We are hiring a {title}. Skills: {skills}…",
         "created": f"2026-{n % 12 + 1:02d}-10T09:00:00Z",
         "company": {"display_name": company or f"Company {n % 15}"},
         "location": {"display_name": where, "area": [where]},
@@ -35,17 +52,36 @@ def _job(n, title, where, salary=(None, None), company=None):
     return job
 
 
-def _jobs_for(what, where):
+def _salary(n, country):
+    """A low and high figure, from 70% to 130% of the typical pay."""
+    low = TYPICAL_PAY.get(country, TYPICAL_PAY["in"]) * (70 + n % 7 * 10) // 100
+    return (low, low * 13 // 10)
+
+
+def _role_jobs(what, where, country):
+    title, how_many, skills = ROLES[what]
+    jobs = []
+    for n in range(how_many):
+        named = []
+        for position, skill in enumerate(skills):
+            every = position + 1
+            if n % every == 0:
+                if (n // every) % 2 == 1:  # every second mention
+                    skill = OTHER_SPELLING.get(skill, skill)
+                named.append(skill)
+        jobs.append(_job(n, title, where, _salary(n, country), skills=", ".join(named)))
+    return jobs
+
+
+def _jobs_for(what, where, country):
     jobs = []
 
     if what == "data analyst":  # the real saved response
         text = FIXTURE.read_text(encoding="utf-8")
         return json.loads(text)["results"]
 
-    if what == "software engineer":  # large
-        for n in range(260):
-            salary = (800000 + n * 1000, 1500000 + n * 1000)
-            jobs.append(_job(n, "Software Engineer", where, salary))
+    if what in ROLES:  # "software engineer" is the large one (more than 200)
+        return _role_jobs(what, where, country)
 
     elif what == "cobol developer":  # few, more when broadened (where="")
         if where:
@@ -59,7 +95,7 @@ def _jobs_for(what, where):
         titles = ["Software Engineer", "Civil Engineer", "Mechanical Engineer"]
         for n in range(30):
             title = titles[n % 3]  # % 3 takes turns: 0, 1, 2, 0, 1, 2...
-            jobs.append(_job(n, title, where, (70000, 110000)))
+            jobs.append(_job(n, title, where, _salary(n, country)))
 
     elif what == "nurse":  # messy salary
         salaries = [
@@ -101,7 +137,7 @@ def search_jobs(what, where="", country="in", page=1, results_per_page=50):
             raise AdzunaError(429)
         what = "data analyst"
 
-    jobs = _jobs_for(what, where)
+    jobs = _jobs_for(what, where, country)
     start = (page - 1) * results_per_page
     return {
         "count": len(jobs),
