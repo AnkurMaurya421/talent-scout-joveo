@@ -101,6 +101,7 @@ Try another title, or a wider location (empty `where` means the whole country)."
             "where": arguments["where"],
             "country": arguments["country"],
             "found": len(result["jobs"]),
+            "total": result["total"],
             "error": result["error"],
         }
         searches = searches + [record]
@@ -230,6 +231,12 @@ def build_warnings(state: State):
     count = state["analysis"]["postings"]
     if count < FEW_POSTINGS:
         warnings.append(f"Only {count} postings found after {state['attempts']} search rounds. Treat this as directional only.")
+
+    for search in state["searches"]:
+        if search["total"] > search["found"]:
+            warning = f"'{search['what']}' matched {search['total']} postings but only {search['found']} were fetched."
+            if warning not in warnings:  # the same search can run in several rounds
+                warnings.append(warning)
 
     return warnings
 

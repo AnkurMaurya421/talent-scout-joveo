@@ -29,14 +29,16 @@ def search_job_postings(what: str, where: str, country: str) -> dict:
     """Search job postings. `what` is a plain job title such as "Data Analyst", `where` a city or state
     (empty string searches the whole country), `country` a two-letter code."""
     jobs = []
+    total = 0  # how many postings matched, even if we fetch fewer
     try:
         for page in range(1, MAX_PAGES + 1):
             data = fetch_page(what, where, country, page)
             jobs = jobs + data["results"]
+            total = data["count"]
 
             no_more_pages = len(jobs) >= data["count"] or not data["results"]
             if no_more_pages:
                 break
     except (AdzunaError, TimeoutError) as error:
-        return {"jobs": jobs, "error": str(error)}  # report it, do not crash
-    return {"jobs": jobs, "error": None}
+        return {"jobs": jobs, "total": total, "error": str(error)}  # report it, do not crash
+    return {"jobs": jobs, "total": total, "error": None}
