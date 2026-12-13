@@ -1,0 +1,82 @@
+"""Graph state and the Pydantic schemas the LLM must fill."""
+
+from typing import List, Literal, TypedDict
+
+from pydantic import BaseModel, Field
+
+
+class State(TypedDict):
+    request: str  # the user's raw text
+    role: str  # extracted from the request
+    location: str
+    country: str  # Adzuna country code, e.g. "in"
+    qa: list  # clarifying questions and the user's answers
+    questions: List[str]  # empty means the request is clear
+    search_plan: dict
+    searches: list  # every tool call made, for the run notes
+    search_results: list  # raw jobs from the latest search
+    postings: list  # unique jobs collected so far
+    attempts: int
+    analysis: dict
+    brief: dict
+    markdown: str
+
+
+class RequestCheck(BaseModel):
+    role: str = Field(description="Singular job title from the request or answers, empty if not given")
+    location: str = Field(description="City or state from the request or answers, empty if not given")
+    country: Literal["in", "us", "gb", "ca", "au", "de", "fr", "sg"]
+    questions: List[str] = Field(
+        description="1-3 questions if anything is still ambiguous, else empty", max_length=3
+    )
+
+
+class SearchPlan(BaseModel):
+    titles: List[str] = Field(description="Plain job titles only (no location, no words like 'jobs'). The role itself first, then up to 2 variants", min_length=1, max_length=3)
+    where: str = Field(description="Location to search")
+
+
+class PostingSkills(BaseModel):
+    posting: int = Field(description="Posting number")
+    skills: List[str] = Field(description="Skills named in that posting, using standard spellings")
+
+
+class BatchSkills(BaseModel):
+    postings: List[PostingSkills]
+
+
+class Finding(BaseModel):
+    text: str
+    postings_behind: int = Field(description="How many postings support this finding")
+
+
+class BriefDraft(BaseModel):
+    """What the LLM writes. Numbers and confidence tags are added by code."""
+
+    summary: str = Field(description="2-3 sentences")
+    findings: List[Finding] = Field(min_length=2, max_length=5)
+    suggested_title: str = Field(description="Job title to put on the job ad, e.g. 'Data Analyst'")
+    top_skills: List[str] = Field(max_length=5)
+    outlook: Literal["Favourable", "Competitive", "Hard to fill"]
+    outlook_reason: str = Field(description="One line")
+
+
+class Insight(BaseModel):
+    text: str
+    postings_behind: int
+    confidence: Literal["High", "Medium", "Low"]
+
+
+class Recommendations(BaseModel):
+    job_title: str
+    salary_band: str
+    top_skills: List[str]
+
+
+class MarketBrief(BaseModel):
+    summary: str
+    insights: List[Insight]
+    recommendations: Recommendations
+    outlook: Literal["Favourable", "Competitive", "Hard to fill"]
+    outlook_reason: str
+    run_notes: dict
