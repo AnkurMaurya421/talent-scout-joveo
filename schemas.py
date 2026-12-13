@@ -79,6 +79,7 @@ class MarketBrief(BaseModel):
     summary: str
     insights: List[Insight]
     recommendations: Recommendations
-    outlook: Literal["Favourable", "Competitive", "Hard to fill"]
+    outlook: Literal["Favourable", "Competitive", "Hard to fill", "Not assessed"]  # last one: no data
     outlook_reason: str
+    warnings: List[str]
     run_notes: dict

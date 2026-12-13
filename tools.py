@@ -1,20 +1,27 @@
 """The jobs search exposed to the LLM. Uses the mock, so no Adzuna calls."""
 
+import time
+
 from langchain_core.tools import tool
 
 from mock_adzuna import AdzunaError, search_jobs
 
 MAX_PAGES = 6  # 50 jobs per page
+MAX_TRIES = 3  # per page
 
 
 def fetch_page(what, where, country, page):
-    """One page of results. If we hit the rate limit (429), try once more."""
-    try:
-        return search_jobs(what, where, country, page)
-    except AdzunaError as error:
-        if error.status == 429:
+    """One page of results. Rate limits, timeouts and server errors are tried again."""
+    for attempt in range(1, MAX_TRIES):
+        try:
             return search_jobs(what, where, country, page)
-        raise  # any other error
+        except TimeoutError:
+            pass
+        except AdzunaError as error:
+            if error.status != 429 and error.status < 500:
+                raise  # for example a wrong key: trying again will not help
+        time.sleep(attempt)  # wait 1 second, then 2
+    return search_jobs(what, where, country, page)  # last try: let any error through
 
 
 @tool

@@ -218,8 +218,53 @@ def confidence_tag(count):
     return "Low"
 
 
+def build_warnings(state: State):
+    """Problems with the data that the reader must know about."""
+    warnings = []
+
+    failed = [search for search in state["searches"] if search["error"]]
+    if failed:
+        warnings.append(f"{len(failed)} of {len(state['searches'])} searches failed: {failed[0]['error']}")
+
+    return warnings
+
+
+def build_run_notes(state: State):
+    data = state["analysis"]
+    return {
+        "questions_and_answers": state["qa"],
+        "postings_analysed": data["postings"],
+        "postings_with_salary": data["salary_postings"],
+        "searches": state["searches"],
+        "assumptions": [
+            "Mock data, not live Adzuna results",
+            f"Currency assumed to be {data['currency']}; pay below 500 treated as hourly (x2080)",
+            "Descriptions are snippets, so skill counts are a minimum",
+            "Duplicates are removed by id only, so reposts with new ids are counted again",
+        ],
+    }
+
+
+def failed_brief(state: State):
+    """Nothing could be fetched: write this ourselves, so the LLM cannot guess."""
+    brief = MarketBrief(
+        summary="Job data could not be fetched, so the market could not be assessed. Please try again later.",
+        insights=[],
+        recommendations=Recommendations(job_title=state["role"], salary_band="Not enough pay data", top_skills=[]),
+        outlook="Not assessed",
+        outlook_reason="The job search failed",
+        warnings=build_warnings(state),
+        run_notes=build_run_notes(state),
+    )
+    return brief.model_dump()
+
+
 def validate_brief(state: State):
     data = state["analysis"]
+    search_failed = any(search["error"] for search in state["searches"])
+    if data["postings"] == 0 and search_failed:
+        return {"brief": failed_brief(state)}
+
     draft = ask_llm(BriefDraft, f"""Write a talent market brief for {state['role']} in {state['location']}.
 Use only these numbers, never invent any: {data}
 Salaries are per year. Skills come from short description snippets, so counts are a minimum.
@@ -249,19 +294,6 @@ If there are few or no postings, say so plainly.""")
         top_skills=draft.top_skills,
     )
 
-    run_notes = {
-        "questions_and_answers": state["qa"],
-        "postings_analysed": data["postings"],
-        "postings_with_salary": data["salary_postings"],
-        "searches": state["searches"],
-        "assumptions": [
-            "Mock data, not live Adzuna results",
-            f"Currency assumed to be {data['currency']}; pay below 500 treated as hourly (x2080)",
-            "Descriptions are snippets, so skill counts are a minimum",
-            "Duplicates are removed by id only, so reposts with new ids are counted again",
-        ],
-    }
-
     # Pydantic checks every field here, and raises an error if one is wrong.
     brief = MarketBrief(
         summary=draft.summary,
@@ -269,7 +301,8 @@ If there are few or no postings, say so plainly.""")
         recommendations=recommendations,
         outlook=draft.outlook,
         outlook_reason=draft.outlook_reason,
-        run_notes=run_notes,
+        warnings=build_warnings(state),
+        run_notes=build_run_notes(state),
     )
     return {"brief": brief.model_dump()}  # model_dump: object -> dictionary
 
@@ -283,6 +316,12 @@ def generate_output(state: State):
     lines.append(f"# Market brief: {state['role']}, {state['location']}")
     lines.append("")
     lines.append(brief["summary"])
+
+    if brief["warnings"]:
+        lines.append("")
+        lines.append("## Warnings")
+        for warning in brief["warnings"]:
+            lines.append(f"- {warning}")
 
     lines.append("")
     lines.append("## Insights")
