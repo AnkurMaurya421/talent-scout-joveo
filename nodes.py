@@ -158,6 +158,14 @@ Use one standard spelling (e.g. "PostgreSQL", not "Postgres"). Do not guess.
     return skill_counts
 
 
+def remove_outliers(salaries):
+    """Drop figures 5 times above or below the middle one, such as monthly pay among yearly."""
+    if len(salaries) < 5:  # too few to know what is normal
+        return salaries
+    middle = median(salaries)
+    return [pay for pay in salaries if middle / 5 <= pay <= middle * 5]
+
+
 def salary_summary(salaries):
     """Median and the middle 50% (25th to 75th percentile)."""
     if not salaries:
@@ -167,7 +175,8 @@ def salary_summary(salaries):
         low = salaries[0]
         high = salaries[0]
     else:
-        quarters = quantiles(salaries, n=4)  # 25th, 50th, 75th percentile
+        # "inclusive" keeps the answers between the lowest and highest salary
+        quarters = quantiles(salaries, n=4, method="inclusive")  # 25th, 50th, 75th percentile
         low = quarters[0]
         high = quarters[2]
 
@@ -193,6 +202,8 @@ def analyze_results(state: State):
             dates.append(job["created"][:10])  # first 10 characters: YYYY-MM-DD
     dates.sort()
 
+    plausible = remove_outliers(salaries)
+
     oldest = None
     newest = None
     if dates:
@@ -205,8 +216,9 @@ def analyze_results(state: State):
         "newest": newest,
         "top_employers": employers.most_common(5),
         "top_skills": skill_counts.most_common(10),
-        "salary": salary_summary(salaries),
-        "salary_postings": len(salaries),
+        "salary": salary_summary(plausible),
+        "salary_postings": len(plausible),
+        "salary_dropped": len(salaries) - len(plausible),
         "currency": CURRENCY[state["country"]],
     }
     return {"analysis": analysis}
@@ -237,6 +249,10 @@ def build_warnings(state: State):
             warning = f"'{search['what']}' matched {search['total']} postings but only {search['found']} were fetched."
             if warning not in warnings:  # the same search can run in several rounds
                 warnings.append(warning)
+
+    dropped = state["analysis"]["salary_dropped"]
+    if dropped:
+        warnings.append(f"Ignored {dropped} implausible pay figure(s).")
 
     return warnings
 
@@ -297,6 +313,7 @@ If there are few or no postings, say so plainly.""")
     salary = data["salary"]
     if salary:
         band = f"{data['currency']} {salary['p25']:,} - {salary['p75']:,} per year"
+        band += f" (median {salary['median']:,}, from {data['salary_postings']} of {data['postings']} postings)"
     else:
         band = "Not enough pay data"
 
