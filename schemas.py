@@ -20,6 +20,8 @@ class State(TypedDict):
     location: str
     country: str  # Adzuna country code, e.g. "in"
     currency: str  # what to show salaries in; empty means the country's own
+    seniority: str  # optional, e.g. "senior"; empty means not said
+    work_mode: str  # optional: "remote", "on-site" or "hybrid"; empty means not said
     qa: list  # clarifying questions and the user's answers
     questions: List[str]  # empty means the request is clear
 
@@ -48,13 +50,18 @@ class SkillBatch(TypedDict):
 
 
 class RequestCheck(BaseModel):
-    role: str = Field(description="Singular job title from the request or answers, empty if not given")
+    role: str = Field(description="Singular job title from the request or answers, without seniority "
+                                  "or remote words, empty if not given")
     location: str = Field(description="City or state from the request or answers, empty if not given")
     country: Literal[Country, "unsupported"] = Field(
         description="Country of the location. 'unsupported' only if it is clearly in a country not listed")
     currency: Literal["", "AUD", "BRL", "CAD", "CHF", "EUR", "GBP", "INR",
                       "MXN", "NZD", "PLN", "SGD", "USD", "ZAR"] = Field(
         description="Currency the user asked to see salaries in, empty if they did not say")
+    seniority: Literal["", "intern", "junior", "mid", "senior", "lead"] = Field(
+        description="Seniority the user named, empty if they did not say")
+    work_mode: Literal["", "remote", "on-site", "hybrid"] = Field(
+        description="Work mode the user named, empty if they did not say")
     questions: List[str] = Field(description="1-3 questions if anything is still ambiguous, else empty", max_length=3)
 
 

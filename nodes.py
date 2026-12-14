@@ -72,12 +72,14 @@ was asked for another location and replied with one, that reply is now THE locat
 and the location written in the request no longer counts.
 
 Only two things can be ambiguous: the kind of role and the location.
-Never ask about skills, seniority, salary or experience.
-The currency is optional: fill it only if the user named one, and never ask about it.
+Never ask about skills, seniority, salary, experience or remote work.
+Seniority, work mode (remote or on-site) and currency are optional: fill them only if the
+user stated them, and never ask about them.
 Extract the role and location from the request. Do not invent either one.
 Ask a question only if:
 - the role is missing, or is a bare word like "engineer(s)" or "manager" with no field before it:
   you must then ask which kind, and never guess one
+  (a seniority or remote word is not a field: "senior engineer" still needs the kind)
 - the location is missing, or is a large state or country and the user has not said
   whether they mean all of it or one city
 These are already clear, never ask to narrow them further:
@@ -112,6 +114,8 @@ When both role and location are clear, return an empty list of questions.""")
         "location": check.location,
         "country": check.country,
         "currency": currency,
+        "seniority": check.seniority,
+        "work_mode": check.work_mode,
     }
 
 
@@ -132,6 +136,12 @@ def stop(state: State):
     return {"brief": {}, "markdown": message}
 
 
+def optional_details(state: State):
+    """Seniority and work mode as text, e.g. "senior, remote". Empty if neither was given."""
+    details = [state.get("seniority", ""), state.get("work_mode", "")]
+    return ", ".join(detail for detail in details if detail)
+
+
 def generate_search_plan(state: State):
     plan = ask_llm(SearchPlan, f"Plan a job postings search for a {state['role']} in {state['location']} (country code {state['country']}).")
     return {"search_plan": plan.model_dump()}
@@ -147,6 +157,8 @@ def review_plan(state: State):
         "  If too few postings are found, the search is widened automatically.",
         "Type 'yes' to approve, or describe what to change.",
     ]
+    if optional_details(state):
+        message.insert(-2, f"  Asked for: {optional_details(state)} (Adzuna cannot filter by this)")
     if state.get("plan_note"):  # why the last change was not made
         message.insert(0, state["plan_note"])
     reply = interrupt(message)  # second pause: nothing is fetched until approved
@@ -366,18 +378,22 @@ def build_run_notes(state: State):
         rate = PER_USD[data["currency"]] / PER_USD[local]
         currency_note += f" (1 {local} = {rate:.4g} {data['currency']})"
 
+    assumptions = [
+        "Mock data, not live Adzuna results",
+        currency_note,
+        "Pay below 500 in the local currency is treated as hourly (x2080)",
+        "Descriptions are snippets, so skill counts are a minimum",
+        "Duplicates are removed by id only, so reposts with new ids are counted again",
+    ]
+    if optional_details(state):
+        assumptions.append(f"Asked for {optional_details(state)}, but postings are not filtered by it")
+
     return {
         "questions_and_answers": state["qa"],
         "postings_analysed": data["postings"],
         "postings_with_salary": data["salary_postings"],
         "searches": state["searches"],
-        "assumptions": [
-            "Mock data, not live Adzuna results",
-            currency_note,
-            "Pay below 500 in the local currency is treated as hourly (x2080)",
-            "Descriptions are snippets, so skill counts are a minimum",
-            "Duplicates are removed by id only, so reposts with new ids are counted again",
-        ],
+        "assumptions": assumptions,
     }
 
 
@@ -415,7 +431,9 @@ Salaries are per year. Skills come from short description snippets, so counts ar
 postings_behind is the number of postings supporting that one finding (e.g. a skill's own count).
 Outlook is about how hard it is to hire: Favourable = plenty of talent relative to demand,
 Competitive = many employers chasing the same people, Hard to fill = scarce talent or high demand.
-If there are few or no postings, say so plainly.""")
+If there are few or no postings, say so plainly.
+The user asked for: {optional_details(state) or "no particular seniority or work mode"}.
+The postings are NOT filtered by that, so never claim the numbers are specific to it.""")
 
     # The salary band comes from our numbers, not from the LLM.
     salary = data["salary"]
