@@ -12,7 +12,6 @@ from langgraph.types import Command, Send
 import nodes
 from schemas import State
 
-MIN_POSTINGS = 200
 MAX_RETRIES = 2
 MAX_QUESTION_ROUNDS = 3
 
@@ -33,7 +32,7 @@ def route_after_review(state: State):
 
 
 def route_after_collect(state: State):
-    too_few = len(state["postings"]) < MIN_POSTINGS
+    too_few = len(state["postings"]) < nodes.MIN_POSTINGS
     retries_left = state["attempts"] <= MAX_RETRIES  # first search + 2 retries
     if too_few and retries_left:
         return "search_jobs"

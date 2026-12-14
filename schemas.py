@@ -1,7 +1,7 @@
 """Graph state and the Pydantic schemas the LLM must fill."""
 
 import operator
-from typing import Annotated, List, Literal, TypedDict
+from typing import Annotated, List, Literal, Optional, TypedDict
 
 from pydantic import BaseModel, Field
 
@@ -115,7 +115,6 @@ class BriefDraft(BaseModel):
     summary: str = Field(description="2-3 sentences")
     findings: List[Finding] = Field(min_length=2, max_length=5)
     suggested_title: str = Field(description="Job title to put on the job ad, e.g. 'Data Analyst'")
-    top_skills: List[str] = Field(max_length=5)
     outlook: Outlook
     outlook_reason: str = Field(description="One line")
 
@@ -132,8 +131,18 @@ class Recommendations(BaseModel):
     top_skills: List[str]
 
 
+class Demand(BaseModel):
+    """How much hiring there is. Filled by code, never by the LLM."""
+    postings: int
+    oldest: Optional[str]  # date of the oldest posting, None if there are none
+    newest: Optional[str]
+    top_employers: List[str]
+    pay_disclosed: str  # share of postings that state pay
+
+
 class MarketBrief(BaseModel):
     summary: str
+    demand: Demand
     insights: List[Insight]
     recommendations: Recommendations
     outlook: Literal[Outlook, "Not assessed"]  # "Not assessed": there was no data

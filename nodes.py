@@ -12,7 +12,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.store.base import BaseStore
 from langgraph.types import interrupt
 
-from schemas import (BatchSkills, BriefDraft, Insight, MarketBrief, PlanChange,
+from schemas import (BatchSkills, BriefDraft, Demand, Insight, MarketBrief, PlanChange,
                      Recommendations, RequestCheck, SearchPlan, SkillBatch, State)
 from tools import search_job_postings
 
@@ -22,6 +22,7 @@ llm = ChatOpenAI(model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"), temperature=0, 
 backup_llm = ChatOpenAI(model=os.getenv("FALLBACK_MODEL", "gpt-4o"), temperature=0, max_retries=2)
 
 BATCH_SIZE = 50
+MIN_POSTINGS = 200  # with fewer, the search is broadened (at most twice)
 APPROVE_WORDS = ["", "yes", "y", "ok", "approve"]
 FEW_POSTINGS = 15  # below this the data is too thin to trust
 VAGUE_ROLES = ["engineer", "developer", "manager", "analyst", "consultant", "designer"]
@@ -377,6 +378,7 @@ def analyze_results(state: State):
         "top_skills": skill_counts.most_common(10),
         "salary": salary_summary(plausible),
         "salary_postings": len(plausible),
+        "pay_disclosed": len(salaries),  # includes the implausible ones
         "salary_dropped": len(salaries) - len(plausible),
         "currency": currency,
         "local_currency": local_currency,
@@ -403,6 +405,9 @@ def build_warnings(state: State):
     count = state["analysis"]["postings"]
     if count < FEW_POSTINGS:
         warnings.append(f"Only {count} postings found after {state['attempts']} search rounds. Treat this as directional only.")
+    elif count < MIN_POSTINGS:
+        warnings.append(f"Only {count} postings found after {state['attempts']} search rounds, "
+                        f"short of the {MIN_POSTINGS} aimed for, even after broadening.")
 
     for search in state["searches"]:
         if search["total"] > search["found"]:
@@ -446,6 +451,17 @@ def build_run_notes(state: State):
     }
 
 
+def build_demand(data):
+    share = "no postings"
+    if data["postings"]:
+        percent = round(100 * data["pay_disclosed"] / data["postings"])
+        share = f"{data['pay_disclosed']} of {data['postings']} postings ({percent}%)"
+
+    employers = [f"{name} ({count})" for name, count in data["top_employers"]]
+    return Demand(postings=data["postings"], oldest=data["oldest"], newest=data["newest"],
+                  top_employers=employers, pay_disclosed=share)
+
+
 def empty_brief(state: State):
     """No postings: write the brief ourselves, so the LLM cannot fill the gap with guesses."""
     search_failed = any(search["error"] for search in state["searches"])
@@ -458,6 +474,7 @@ def empty_brief(state: State):
 
     brief = MarketBrief(
         summary=summary,
+        demand=build_demand(state["analysis"]),
         insights=[],
         recommendations=Recommendations(job_title=state["role"], salary_band="Not enough pay data", top_skills=[]),
         outlook="Not assessed",
@@ -499,15 +516,19 @@ The postings are NOT filtered by that, so never claim the numbers are specific t
         insight = Insight(text=finding.text, postings_behind=count, confidence=confidence_tag(count))
         insights.append(insight)
 
+    # Skills also come from our own counts, so each one can be traced to postings.
+    top_skills = [f"{skill} ({count} of {data['postings']})" for skill, count in data["top_skills"][:5]]
+
     recommendations = Recommendations(
         job_title=draft.suggested_title,
         salary_band=band,
-        top_skills=draft.top_skills,
+        top_skills=top_skills,
     )
 
     # Pydantic checks every field here, and raises an error if one is wrong.
     brief = MarketBrief(
         summary=draft.summary,
+        demand=build_demand(data),
         insights=insights,
         recommendations=recommendations,
         outlook=draft.outlook,
@@ -533,6 +554,15 @@ def generate_output(state: State):
         lines.append("## Warnings")
         for warning in brief["warnings"]:
             lines.append(f"- {warning}")
+
+    demand = brief["demand"]
+    lines.append("")
+    lines.append("## Demand")
+    lines.append(f"- Postings: {demand['postings']}")
+    if demand["postings"]:
+        lines.append(f"- Posted between: {demand['oldest']} and {demand['newest']}")
+        lines.append(f"- Top employers: {', '.join(demand['top_employers'])}")
+        lines.append(f"- Postings that state pay: {demand['pay_disclosed']}")
 
     lines.append("")
     lines.append("## Insights")

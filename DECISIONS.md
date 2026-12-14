@@ -45,12 +45,14 @@ Add a line whenever a new one is made.
 | Pay under 500 | treated as hourly (x2080) | an assumption: Adzuna states no pay period |
 | Pay outliers | dropped if 5 times above or below the median (needs 5 or more figures) | monthly pay mixed in with yearly |
 | Predicted salaries | ignored | they are Adzuna's guess, not the employer's figure |
+| Still under 200 after broadening | the brief says so in its warnings | the assessment asks for it |
 
 ## The LLM
 
 | Decision | Why | Cost |
 |---|---|---|
 | The LLM reads and writes text; code does the maths | numbers can be traced to postings | numbers written inside summary text are not checked |
+| Demand figures and top skills in the brief come from code counts | the model could drop or reorder them | spelling variants can appear twice |
 | `gpt-4o-mini` at temperature 0 | cheap and steady | it misreads some wordings |
 | One retry, then `gpt-4o` as fallback | a retry may repeat the same mistake | up to 9 requests before failing |
 | Pydantic structured output for every answer except the search call | answers have a fixed shape | |
