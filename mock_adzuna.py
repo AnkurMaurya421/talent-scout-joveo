@@ -4,6 +4,7 @@ Only "data analyst" returns real data. Everything else is made up.
 """
 
 import json
+from datetime import date, timedelta
 from pathlib import Path
 
 FIXTURE = Path(__file__).parent / "fixtures" / "adzuna_response.json"
@@ -40,7 +41,7 @@ def _job(n, title, where, salary=(None, None), company=None, skills="Python, SQL
         "id": f"mock-{title}-{n}",
         "title": title,
         "description": f"We are hiring a {title}. Skills: {skills}…",
-        "created": f"2026-{n % 12 + 1:02d}-10T09:00:00Z",
+        "created": f"{date.today() - timedelta(days=n % 80)}T09:00:00Z",  # within the last 80 days
         "company": {"display_name": company or f"Company {n % 15}"},
         "location": {"display_name": where, "area": [where]},
         "category": {"label": "Mock Jobs", "tag": "mock-jobs"},
@@ -125,7 +126,7 @@ def _jobs_for(what, where, country):
     return jobs  # empty for an unknown role
 
 
-def search_jobs(what, where="", country="in", page=1, results_per_page=50):
+def search_jobs(what, where="", country="in", page=1, results_per_page=50, max_days_old=0):
     what, where = what.strip().lower(), where.strip()
 
     # Error triggers: put the word anywhere in `what`.
@@ -140,6 +141,9 @@ def search_jobs(what, where="", country="in", page=1, results_per_page=50):
         what = "data analyst"
 
     jobs = _jobs_for(what, where, country)
+    if max_days_old:  # like Adzuna: leave out older postings
+        oldest = str(date.today() - timedelta(days=max_days_old))
+        jobs = [job for job in jobs if job["created"][:10] >= oldest]
     start = (page - 1) * results_per_page
     return {
         "count": len(jobs),

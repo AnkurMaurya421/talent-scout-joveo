@@ -22,7 +22,10 @@ llm = ChatOpenAI(model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"), temperature=0, 
 backup_llm = ChatOpenAI(model=os.getenv("FALLBACK_MODEL", "gpt-4o"), temperature=0, max_retries=2)
 
 BATCH_SIZE = 50
-MIN_POSTINGS = 200  # with fewer, the search is broadened (at most twice)
+DEFAULT_DAYS = 90  # date range, unless the user names one
+DEFAULT_TARGET = 100  # postings to aim for; with fewer, the search is widened (at most twice)
+MAX_DAYS = 3650
+MAX_TARGET = 900  # the most that three search rounds are likely to reach
 APPROVE_WORDS = ["", "yes", "y", "ok", "approve"]
 FEW_POSTINGS = 15  # below this the data is too thin to trust
 VAGUE_ROLES = ["engineer", "developer", "manager", "analyst", "consultant", "designer"]
@@ -69,9 +72,9 @@ was asked for another location and replied with one, that reply is now THE locat
 and the location written in the request no longer counts.
 
 Only two things can be ambiguous: the kind of role and the location.
-Never ask about skills, seniority, salary, experience or remote work.
-Seniority, work mode (remote or on-site) and currency are optional: fill them only if the
-user stated them, and never ask about them.
+Never ask about skills, seniority, salary, experience, remote work, dates or number of postings.
+Seniority, work mode (remote or on-site), currency, date range and target number of postings are
+optional: fill them only if the user stated them, and never ask about them.
 Extract the role and location from the request. Do not invent either one.
 {CLEAR_RULES}A clear answer settles that point: never ask about it again.
 Only if an answer is vague ("not sure", "anything"), ask that point again.
@@ -98,7 +101,16 @@ When both role and location are clear, return an empty list of questions.""")
         "currency": currency,
         "seniority": check.seniority,
         "work_mode": check.work_mode,
+        "max_days_old": setting(check.max_days_old, DEFAULT_DAYS, MAX_DAYS),
+        "target_postings": setting(check.target_postings, DEFAULT_TARGET, MAX_TARGET),
     }
+
+
+def setting(value, default, highest):
+    """The user's number, or the default if they gave none, never above the limit."""
+    if value <= 0:
+        return default
+    return min(value, highest)
 
 
 def vague_role_question(role):
@@ -143,6 +155,10 @@ def optional_details(state: State):
     return ", ".join(detail for detail in details if detail)
 
 
+def date_range(days):
+    return "any time" if days >= MAX_DAYS else f"in the last {days} days"
+
+
 def widening_note(plan):
     """The limit of widening, told to the user before they approve."""
     if not plan["where"]:
@@ -162,7 +178,9 @@ def review_plan(state: State, config: RunnableConfig, *, store: BaseStore):
         f"  Job titles: {', '.join(plan['titles'])}",
         f"  Location: {plan['where'] or 'whole country'} ({plan['country']})",
         f"  Salaries in: {state['currency'] or CURRENCY[plan['country']]}",
-        f"  With fewer than {MIN_POSTINGS} postings, the search is widened: {widening_note(plan)}",
+        f"  Posted: {date_range(state['max_days_old'])}",
+        f"  Target: at least {state['target_postings']} postings",
+        f"  With fewer, the search is widened: {widening_note(plan)}",
         "Type 'yes' to approve, or describe what to change.",
     ]
     if optional_details(state):
@@ -174,7 +192,8 @@ def review_plan(state: State, config: RunnableConfig, *, store: BaseStore):
     if reply.strip().lower() in APPROVE_WORDS:  # obvious yes: no need to ask the LLM
         return {"plan_approved": True}
 
-    current = dict(plan, currency=state["currency"], seniority=state["seniority"], work_mode=state["work_mode"])
+    current = dict(plan, currency=state["currency"], seniority=state["seniority"], work_mode=state["work_mode"],
+                   max_days_old=state["max_days_old"], target_postings=state["target_postings"])
     change = ask_llm(PlanChange, f"""The user was shown this job search plan and asked to approve or change it.
 Plan: {json.dumps(current)}
 Question you asked about their last reply: {state.get('plan_note') or 'none'}
@@ -185,12 +204,14 @@ A reply that describes what they want (e.g. "the whole state", "just Austin") is
 `country` is always the country of `where`: whenever `where` changes, set `country` to match it.
 If it asks for any change, even together with a yes ("yes but in Pune"), set approved to false,
 make that change and copy every other value from the plan unchanged. A change can be to the job
-titles, location, salary currency, seniority or work mode.
+titles, location, salary currency, seniority, work mode, date range (`max_days_old`, in days)
+or target number of postings (`target_postings`).
 About `titles`: copy them exactly unless the reply is about the job title or role.
 - "add X": keep every current title and add X at the end
 - "only X": just X
 - a different role ("change role to X"): X and its own variants replace the old titles
-If it is a refusal, set approved to false and change nothing.
+If it is a refusal or unsure ("no", "hmm"), set approved to false and copy the whole plan,
+including its country, unchanged.
 Never put a place under the wrong country: use "unsupported" for a country that is not allowed.
 
 If the new role or location is too vague, put a question in `question`, using these rules.
@@ -198,8 +219,11 @@ For example "change location to Texas" or "move to California" needs "All of Tex
 {CLEAR_RULES}""")
 
     titles = list(dict.fromkeys(change.titles))  # drop repeated titles, keep the order
+    days = setting(change.max_days_old, DEFAULT_DAYS, MAX_DAYS)
+    target = setting(change.target_postings, DEFAULT_TARGET, MAX_TARGET)
     new_plan = {"titles": titles, "where": change.where, "country": change.country,
-                "currency": change.currency, "seniority": change.seniority, "work_mode": change.work_mode}
+                "currency": change.currency, "seniority": change.seniority, "work_mode": change.work_mode,
+                "max_days_old": days, "target_postings": target}
     # Approve only if nothing changed, so a change can never start a search unseen.
     if change.approved and new_plan == current:
         return {"plan_approved": True}
@@ -222,6 +246,8 @@ For example "change location to Texas" or "move to California" needs "All of Tex
         "currency": remember_currency(config, store, change.currency),
         "seniority": change.seniority,
         "work_mode": change.work_mode,
+        "max_days_old": days,
+        "target_postings": target,
     }
 
 
@@ -266,7 +292,8 @@ Make a search not made yet: another title from the plan, or the whole country (e
     searches = state["searches"]
     # The LLM only says which searches it wants. We run them here.
     for arguments in ask_for_searches(prompt, state["search_plan"], broaden=state["attempts"] > 0):
-        result = search_job_postings.invoke(arguments)
+        # The date range comes from the approved plan, not from the LLM.
+        result = search_job_postings.invoke(dict(arguments, max_days_old=state["max_days_old"]))
         jobs = jobs + result["jobs"]
 
         record = {
@@ -431,9 +458,9 @@ def build_warnings(state: State):
     count = state["analysis"]["postings"]
     if count < FEW_POSTINGS:
         warnings.append(f"Only {count} postings found after {state['attempts']} search rounds. Treat this as directional only.")
-    elif count < MIN_POSTINGS:
+    elif count < state["target_postings"]:
         warnings.append(f"Only {count} postings found after {state['attempts']} search rounds, "
-                        f"short of the {MIN_POSTINGS} aimed for, even after broadening.")
+                        f"short of the {state['target_postings']} aimed for, even after broadening.")
 
     for search in state["searches"]:
         if search["total"] > search["found"]:
@@ -468,6 +495,7 @@ def build_run_notes(state: State):
 
     assumptions = [
         source,
+        f"Date range: {date_range(state['max_days_old'])}; target {state['target_postings']} postings",
         currency_note,
         "Pay below 500 in the local currency is treated as hourly (x2080)",
         "Descriptions are snippets, so skill counts are a minimum",

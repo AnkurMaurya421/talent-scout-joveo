@@ -9,13 +9,15 @@ from mock_adzuna import AdzunaError
 URL = "https://api.adzuna.com/v1/api/jobs/{country}/search/{page}"
 
 
-def search_jobs(what, where="", country="in", page=1, results_per_page=50):
+def search_jobs(what, where="", country="in", page=1, results_per_page=50, max_days_old=0):
     params = {
         "app_id": os.environ["ADZUNA_APP_ID"],
         "app_key": os.environ["ADZUNA_APP_KEY"],
         "title_only": what,  # match the job title, not any word in the description
         "results_per_page": results_per_page,
     }
+    if max_days_old:
+        params["max_days_old"] = max_days_old
     if where:  # empty means the whole country
         params["where"] = where
         params["distance"] = 30  # km around the place; Adzuna's default is only 5

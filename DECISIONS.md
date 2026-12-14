@@ -39,7 +39,8 @@ Add a line whenever a new one is made.
 
 | Setting | Value | Why |
 |---|---|---|
-| Search again if fewer than | 200 postings | the assessment mentions 200, but as the point where batching is needed, not a minimum |
+| Target number of postings | 100 by default, user can set it (at most 900) | with fewer, the search is widened; 200 was too high for 90 days of postings |
+| Date range | last 90 days by default, user can set it | leaves out stale postings |
 | Extra search rounds | 2 | the assessment says broaden at most twice |
 | Clarifying rounds | 3 | never continue while unclear, never loop forever |
 | Pages per search | 6 (300 postings) | keeps requests bounded; a warning says if more matched |
@@ -48,7 +49,7 @@ Add a line whenever a new one is made.
 | Pay under 500 | treated as hourly (x2080) | an assumption: Adzuna states no pay period |
 | Pay outliers | dropped if 5 times above or below the median (needs 5 or more figures) | monthly pay mixed in with yearly |
 | Predicted salaries | ignored | they are Adzuna's guess, not the employer's figure |
-| Still under 200 after broadening | the brief says so in its warnings | the assessment asks for it |
+| Still under the target after broadening | the brief says so in its warnings | the assessment asks for it |
 | Broadening uses only approved titles; the place can widen to the whole country | a removed title must stay removed | figures may not be only for the city; the plan and the brief both say so |
 
 ## The LLM
@@ -113,9 +114,7 @@ Add a line whenever a new one is made.
 
 ## Still open
 
-- Consider `max_days_old`, so very old postings are left out.
 - The free Adzuna plan limits calls; one brief can use many of them.
 - Decide about the 50 real postings in the public repo.
-- Search plan has no date range or target number of postings.
 - "Not assessed" is a fourth outlook value; the assessment names three.
 - README, `.env.example`, `samples/`, one-page write-up, demo video.

@@ -27,6 +27,8 @@ class State(TypedDict):
     currency: str  # what to show salaries in; empty means the country's own
     seniority: str  # optional, e.g. "senior"; empty means not said
     work_mode: str  # optional: "remote", "on-site" or "hybrid"; empty means not said
+    max_days_old: int  # date range: only postings from the last N days
+    target_postings: int  # with fewer than this, the search is widened
     qa: list  # clarifying questions and the user's answers
     questions: List[str]  # empty means the request is clear
 
@@ -64,6 +66,10 @@ class RequestCheck(BaseModel):
     currency: Currency = Field(description="Currency the user asked to see salaries in, empty if they did not say")
     seniority: Seniority = Field(description="Seniority the user named, empty if they did not say")
     work_mode: WorkMode = Field(description="Work mode the user named, empty if they did not say")
+    max_days_old: int = Field(description="How recent postings must be, in days, e.g. 30 for 'last month'. "
+                                          "3650 for 'any time', 0 if they did not say")
+    target_postings: int = Field(description="How many job postings they want analysed, not how many people "
+                                             "to hire. 0 if they did not say")
     questions: List[str] = Field(description="1-3 questions if anything is still ambiguous, else empty", max_length=3)
 
 
@@ -92,6 +98,8 @@ class PlanChange(SearchTerms):
     currency: Currency = Field(description="Salary currency after this reply")
     seniority: Seniority = Field(description="Seniority after this reply")
     work_mode: WorkMode = Field(description="Work mode after this reply")
+    max_days_old: int = Field(description="Date range in days after this reply; 3650 for any age")
+    target_postings: int = Field(description="Target number of postings after this reply")
     question: str = Field(description="One question if the requested change is too vague to apply, else empty")
 
 
