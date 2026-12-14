@@ -303,7 +303,17 @@ def extract_skills(state: SkillBatch):
     text = "\n".join(lines)
 
     result = ask_llm(BatchSkills, f"""List the skills each posting explicitly names.
-Use one standard spelling (e.g. "PostgreSQL", not "Postgres"). Do not guess.
+Do not guess.
+
+Write every skill under its official name, NOT as the posting spells it. The same skill must have
+exactly the same text in every posting, because identical text is counted together.
+- Join or split words the way the maker does: "Power-BI" and "PowerBI" are "Power BI",
+  "Git Hub" is "GitHub".
+- Expand nicknames: "JS" is "JavaScript", "Postgres" is "PostgreSQL", "K8s" is "Kubernetes".
+- Abbreviations that are the usual name stay short: "AWS" (also for "Amazon Web Services"),
+  "SQL", "SEO", "CRM".
+- A stray space inside one product name is a typo: "Auto CAD" is "AutoCAD".
+- Never leave a skill out because it is written in a short or unusual way.
 
 {text}""")
     return {"skill_results": [posting.skills for posting in result.postings]}

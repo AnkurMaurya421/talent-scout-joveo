@@ -53,6 +53,7 @@ Add a line whenever a new one is made.
 |---|---|---|
 | The LLM reads and writes text; code does the maths | numbers can be traced to postings | numbers written inside summary text are not checked |
 | Demand figures and top skills in the brief come from code counts | the model could drop or reorder them | spelling variants can appear twice |
+| Skill spellings are merged by the prompt, not by code | chosen over an alias table in code | not guaranteed; an unusual spelling can still be counted apart |
 | `gpt-4o-mini` at temperature 0 | cheap and steady | it misreads some wordings |
 | One retry, then `gpt-4o` as fallback | a retry may repeat the same mistake | up to 9 requests before failing |
 | Pydantic structured output for every answer except the search call | answers have a fixed shape | |
@@ -113,5 +114,4 @@ Add a line whenever a new one is made.
 - Decide about the 50 real postings in the public repo.
 - Search plan has no date range or target number of postings.
 - "Not assessed" is a fourth outlook value; the assessment names three.
-- Merge skill spellings such as "AutoCAD" and "Auto CAD".
 - README, `.env.example`, `samples/`, one-page write-up, demo video.
