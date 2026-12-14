@@ -94,12 +94,6 @@ def _jobs_for(what, where, country):
             for n in range(20):
                 jobs.append(_job(n, "COBOL Developer", "India"))
 
-    elif what == "engineer":  # mixed roles
-        titles = ["Software Engineer", "Civil Engineer", "Mechanical Engineer"]
-        for n in range(30):
-            title = titles[n % 3]  # % 3 takes turns: 0, 1, 2, 0, 1, 2...
-            jobs.append(_job(n, title, where, _salary(n, country)))
-
     elif what == "nurse":  # messy salary
         salaries = [
             (None, None),    # missing
@@ -126,7 +120,7 @@ def _jobs_for(what, where, country):
     return jobs  # empty for an unknown role
 
 
-def search_jobs(what, where="", country="in", page=1, results_per_page=50, max_days_old=0, distance=30):
+def search_jobs(what, where="", country="in", page=1, results_per_page=50, max_days_old=0):
     what, where = what.strip().lower(), where.strip()
 
     # Error triggers: put the word anywhere in `what`.

@@ -11,6 +11,7 @@ Add a line whenever a new one is made.
 | Build one step at a time, one commit per step | easy to follow and to undo |
 | Start with a skeleton graph of empty nodes | check the flow before adding logic |
 | Fix prompts and reliability before adding the live Adzuna call | test for free on predictable data first |
+| Prompts stay inside the node that uses them, not in a separate file | they are short, and easier to read next to their code |
 
 ## Data
 
@@ -19,7 +20,7 @@ Add a line whenever a new one is made.
 | Use a mock of Adzuna (`mock_adzuna.py`) | no API costs, repeatable tests, can force errors | not real market data |
 | Live Adzuna when the keys are set; `USE_MOCK=true` forces the mock | real data for use, free data for tests | |
 | Live search matches the job title only (`title_only`) | keeps postings relevant | ads that word the title differently are missed |
-| Live search starts 30 km around a place | Adzuna's default is 5 km | a fixed radius for every city |
+| Live search covers 30 km around a place | Adzuna's default is 5 km | a fixed radius for every city |
 | "data analyst" returns 50 real postings saved from one request | one realistic case | always rupee figures, whatever the country |
 | Other mock roles have four skills at known frequencies | the brief's skill counts can be checked | salaries are the same across roles |
 | Duplicates are removed by job id only | simple | a repost with a new id is counted again |
@@ -33,6 +34,7 @@ Add a line whenever a new one is made.
 | Two pauses: clarifying questions and plan approval | nothing is searched until the user agrees | one extra step for the user |
 | One `stop` node for every run that ends without a brief | both endings did the same thing | |
 | Skill batches of 50 run in parallel with `Send` | faster on large results | |
+| Each posting's skills come back with its posting number, though code never reads it | without it a batch of 50 ran for over 4 minutes | |
 | `MemorySaver` checkpointer | enough to pause and resume | runs are lost on restart |
 
 ## Limits and thresholds
@@ -46,13 +48,12 @@ Add a line whenever a new one is made.
 | Pages per search | 6 (300 postings) | keeps requests bounded; a warning says if more matched |
 | Thin data warning | under 15 postings | too few to trust |
 | Confidence tags | High: 50 or more, Medium: 15 or more, else Low | 15 matches the thin data limit |
-| Pay period | converted when the ad states an amount with "per month/day/hour" that equals the salary figure | Adzuna has no period field; a period left out of the 500 characters is missed |
-| Pay under 500 with no stated period | treated as hourly (x2080) | an assumption |
+| Pay under 500 | treated as hourly (x2080), the rest as yearly | Adzuna has no period field, so monthly pay is read as yearly or dropped as an outlier |
 | Pay outliers | dropped if 5 times above or below the median (needs 5 or more figures) | monthly pay mixed in with yearly |
 | Predicted salaries | ignored | they are Adzuna's guess, not the employer's figure |
 | Still under the target after broadening | the brief says so in its warnings | the assessment asks for it |
 | Search the first title; the other two are only used to widen, one per round | the brief is about the asked role unless results are short | widened figures include other roles; the plan and the brief say so |
-| With no extra titles left, widen by distance: 100 km, then whole country | something is still left to try | figures may not be only for the city |
+| With no extra titles, the search does not widen | simpler; the brief says it fell short | removing the extra titles means one round only |
 | Code fixes each round's titles and area | the same request searches the same things | the model chooses little in the tool call |
 
 ## The LLM
@@ -63,7 +64,7 @@ Add a line whenever a new one is made.
 | Demand figures and top skills in the brief come from code counts | the model could drop or reorder them | spelling variants can appear twice |
 | Skill spellings are merged by the prompt, not by code | chosen over an alias table in code | not guaranteed; an unusual spelling can still be counted apart |
 | `gpt-4o-mini` at temperature 0 | cheap and steady | it misreads some wordings |
-| One retry, then `gpt-4o` as fallback | a retry may repeat the same mistake | up to 9 requests before failing |
+| `gpt-4o` as fallback, no separate retry step | a retry may repeat the same mistake | up to 6 requests before failing |
 | Pydantic structured output for every answer except the search call | answers have a fixed shape | |
 | The search is a tool bound to the model | required by the assessment | the plan is used if both models fail to call it |
 

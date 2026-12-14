@@ -26,13 +26,7 @@ BATCH_SIZE = 50
 DEFAULT_DAYS = 90  # date range, unless the user names one
 DEFAULT_TARGET = 100  # postings to aim for; with fewer, the search is widened (at most twice)
 MAX_DAYS = 3650
-MAX_TARGET = 900  # the most that three search rounds are likely to reach
-RADIUS = 30  # km around a place in the first round
-WIDER_RADIUS = 100  # km in the second round; the third searches the whole country
-# An amount followed by its period, e.g. "50,000 per month" or "25k a month"
-PAY_PERIOD = re.compile(r"(\d+(?:,\d+)*(?:\.\d+)?)\s*(k)?\s*(?:/-)?\s*"
-                        r"(per hour|an hour|/ ?hour|/ ?hr|per day|a day|/ ?day|per month|a month|/ ?month|monthly|p\.m\.)",
-                        re.IGNORECASE)
+MAX_TARGET = 900  # the most that three search rounds can fetch
 APPROVE_WORDS = ["", "yes", "y", "ok", "approve"]
 FEW_POSTINGS = 15  # below this the data is too thin to trust
 VAGUE_ROLES = ["engineer", "developer", "manager", "analyst", "consultant", "designer"]
@@ -63,9 +57,8 @@ PER_USD = {
 def ask_llm(schema, prompt) -> Any:
     """Ask the LLM, and get the answer back as a `schema` object."""
     model = llm.with_structured_output(schema)
-    model = model.with_retry(stop_after_attempt=2)  # try again if the answer is malformed
     backup = backup_llm.with_structured_output(schema)
-    model = model.with_fallbacks([backup])  # still failing: ask the backup model
+    model = model.with_fallbacks([backup])  # malformed or failed answer: ask the backup model
     return model.invoke(prompt)
 
 
@@ -166,34 +159,17 @@ def date_range(days):
     return "any time" if days >= MAX_DAYS else f"in the last {days} days"
 
 
-def search_steps(plan):
-    """What each round searches, as (titles, where, distance in km). The first round uses the
-    main title only. Later rounds add the extra titles, then widen the area."""
-    titles, where = plan["titles"], plan["where"]
-    steps = [(titles[:1], where, RADIUS)]
-    for extra in [titles[1:2], titles[2:]]:
-        if extra:
-            steps.append((extra, where, RADIUS))
-    if where:  # an empty `where` is already the whole country
-        steps.append((titles, where, WIDER_RADIUS))
-        steps.append((titles, "", RADIUS))
-    return steps
+def search_rounds(plan):
+    """The titles each round searches: the main one first, then the extra titles."""
+    titles = plan["titles"]
+    return [group for group in [titles[:1], titles[1:2], titles[2:]] if group]
 
 
 def widening_note(plan):
     """How the search would widen, told to the user before they approve."""
-    later = []
-    for titles, where, distance in search_steps(plan)[1:3]:  # at most two more rounds
-        if where and distance == RADIUS:
-            later.append(f"add {', '.join(titles)}")
-        elif where:
-            later.append(f"search {distance} km around {where}")
-        elif plan["where"]:
-            later.append("search the whole country")
-        else:
-            later.append(f"add {', '.join(titles)}")
+    later = [f"add {', '.join(titles)}" for titles in search_rounds(plan)[1:]]
     if not later:
-        return "there is nothing wider to try, so the search stops."
+        return "there are no extra titles, so the search stops."
     return ", then ".join(later) + ". The figures then cover more than you asked for."
 
 
@@ -285,7 +261,7 @@ For example "change location to Texas" or "move to California" needs "All of Tex
 
 
 def ask_for_searches(prompt, titles, where, country):
-    """The model calls the search tool. Code keeps the calls to this round's titles and area,
+    """The model calls the search tool. Code keeps the calls to this round's titles and place,
     and adds any title the model skipped, so every run searches the same things."""
     asked = []
     for model in [llm, backup_llm]:
@@ -305,7 +281,8 @@ def ask_for_searches(prompt, titles, where, country):
 
 
 def search_jobs(state: State):
-    titles, where, distance = search_steps(state["search_plan"])[state["attempts"]]
+    titles = search_rounds(state["search_plan"])[state["attempts"]]
+    where = state["search_plan"]["where"]
     prompt = f"""Search job postings with the tool, once for each of these job titles: {titles}
 Use each title unchanged as `what`, `where` = {where!r} and country = {state['country']!r}."""
 
@@ -313,16 +290,14 @@ Use each title unchanged as `what`, `where` = {where!r} and country = {state['co
     searches = state["searches"]
     # The LLM only says which searches it wants. We run them here.
     for arguments in ask_for_searches(prompt, titles, where, state["country"]):
-        # The date range and distance come from the plan and the round, not from the LLM.
-        result = search_job_postings.invoke(
-            dict(arguments, max_days_old=state["max_days_old"], distance=distance))
+        # The date range comes from the approved plan, not from the LLM.
+        result = search_job_postings.invoke(dict(arguments, max_days_old=state["max_days_old"]))
         jobs = jobs + result["jobs"]
 
         record = {
             "what": arguments["what"],
             "where": arguments["where"],
             "country": arguments["country"],
-            "distance_km": distance if arguments["where"] else None,
             "found": len(result["jobs"]),
             "total": result["total"],
             "error": result["error"],
@@ -338,21 +313,6 @@ def collect_results(state: State):
     for job in state["postings"] + state["search_results"]:
         jobs_by_id[job["id"]] = job
     return {"postings": list(jobs_by_id.values())}
-
-
-def times_per_year(job):
-    """How often the ad says its pay is paid, or None. The amount in the text must be the job's
-    own salary figure, so "monthly targets" or a monthly bonus change nothing."""
-    figures = {round(value) for value in (job.get("salary_min"), job.get("salary_max")) if value}
-    for amount, thousand, period in PAY_PERIOD.findall(job.get("description", "")):
-        value = float(amount.replace(",", "")) * (1000 if thousand else 1)
-        if round(value) in figures:
-            if "hour" in period.lower() or "hr" in period.lower():
-                return 2080
-            if "day" in period.lower():
-                return 260
-            return 12
-    return None
 
 
 def yearly_salary(job):
@@ -371,9 +331,6 @@ def yearly_salary(job):
     else:
         return None
 
-    times = times_per_year(job)
-    if times:  # the ad says what period the figure is for
-        return pay * times
     if pay < 500:  # a number this small is an hourly rate
         pay = pay * 2080  # working hours in a year
     return pay
@@ -436,15 +393,12 @@ def analyze_results(state: State):
         skill_counts.update(set(skills))  # set: count once per posting
 
     salaries = []
-    converted = 0  # figures the ad itself gave per month, day or hour
     employers = Counter()
     dates = []
     for job in postings:
         pay = yearly_salary(job)
         if pay is not None:
             salaries.append(pay)
-            if times_per_year(job):
-                converted += 1
 
         company = job.get("company", {})
         employers[company.get("display_name", "Unknown")] += 1
@@ -479,7 +433,6 @@ def analyze_results(state: State):
         "salary_dropped": len(salaries) - len(plausible),
         "currency": currency,
         "local_currency": local_currency,
-        "pay_converted": converted,
     }
     return {"analysis": analysis}
 
@@ -521,12 +474,6 @@ def build_warnings(state: State):
         warnings.append(f"Widened with other titles ({', '.join(dict.fromkeys(extras))}), "
                         "so the figures include those roles.")
 
-    place = state["search_plan"]["where"]
-    if place and any(not search["where"] for search in state["searches"]):
-        warnings.append(f"The search was widened to the whole country, so the figures are not only for {place}.")
-    elif any(search.get("distance_km") == WIDER_RADIUS for search in state["searches"]):
-        warnings.append(f"The search was widened to {WIDER_RADIUS} km around {place}.")
-
     dropped = state["analysis"]["salary_dropped"]
     if dropped:
         warnings.append(f"Ignored {dropped} implausible pay figure(s).")
@@ -552,8 +499,7 @@ def build_run_notes(state: State):
         source,
         f"Date range: {date_range(state['max_days_old'])}; target {state['target_postings']} postings",
         currency_note,
-        f"{data['pay_converted']} pay figure(s) converted to yearly because the ad states a period; "
-        "otherwise pay below 500 is treated as hourly (x2080) and the rest as yearly",
+        "Pay below 500 in the local currency is treated as hourly (x2080), the rest as yearly",
         "Descriptions are snippets, so skill counts are a minimum",
         "Duplicates are removed by id only, so reposts with new ids are counted again",
     ]

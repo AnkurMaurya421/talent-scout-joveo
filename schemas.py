@@ -73,24 +73,22 @@ class RequestCheck(BaseModel):
     questions: List[str] = Field(description="1-3 questions if anything is still ambiguous, else empty", max_length=3)
 
 
-class SearchTerms(BaseModel):
+class SearchPlan(BaseModel):
     titles: List[str] = Field(
         description="Plain job titles only (no location, no words like 'jobs'). The role itself first, then up to 2 variants",
         min_length=1,
         max_length=3,
     )
     where: str = Field(description="City or state to search, empty for the whole country")
-
-
-class SearchPlan(SearchTerms):
     country: Country
 
 
-class PlanChange(SearchTerms):
+class PlanChange(BaseModel):
     """The user's reply to the plan: an approval, or an edited plan."""
     titles: List[str] = Field(description="Job titles after this reply, one per item: the searched one "
                                           "first, then the ones used only to widen",
                               min_length=1, max_length=6)  # room for titles the user adds
+    where: str = Field(description="City or state to search, empty for the whole country")
     approved: bool = Field(description="True only if the user says to go ahead, with no change requested. "
                                        "Asking for something is never approval, even if the plan already has it")
     country: Literal[Country, "unsupported"] = Field(
@@ -105,6 +103,7 @@ class PlanChange(SearchTerms):
 
 
 class PostingSkills(BaseModel):
+    # Code never reads this, but without it the model loses its place in a batch of 50 and runs on.
     posting: int = Field(description="Posting number")
     skills: List[str] = Field(description="Skills named in that posting, using standard spellings")
 
