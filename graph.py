@@ -34,7 +34,7 @@ def route_after_review(state: State):
 def route_after_collect(state: State):
     too_few = len(state["postings"]) < state["target_postings"]
     retries_left = state["attempts"] <= MAX_RETRIES  # first search + 2 retries
-    can_widen = state["search_plan"]["where"] != ""  # a whole-country search has nothing wider
+    can_widen = state["attempts"] < len(nodes.search_steps(state["search_plan"]))  # anything left to try?
     if too_few and retries_left and can_widen:
         return "search_jobs"
 

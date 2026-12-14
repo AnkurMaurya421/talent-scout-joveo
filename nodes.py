@@ -166,21 +166,35 @@ def date_range(days):
     return "any time" if days >= MAX_DAYS else f"in the last {days} days"
 
 
+def search_steps(plan):
+    """What each round searches, as (titles, where, distance in km). The first round uses the
+    main title only. Later rounds add the extra titles, then widen the area."""
+    titles, where = plan["titles"], plan["where"]
+    steps = [(titles[:1], where, RADIUS)]
+    for extra in [titles[1:2], titles[2:]]:
+        if extra:
+            steps.append((extra, where, RADIUS))
+    if where:  # an empty `where` is already the whole country
+        steps.append((titles, where, WIDER_RADIUS))
+        steps.append((titles, "", RADIUS))
+    return steps
+
+
 def widening_note(plan):
-    """The limit of widening, told to the user before they approve."""
-    if not plan["where"]:
-        return "there is no wider area to try, so the search stops."
-    return (f"only these job titles, first {RADIUS} km around {plan['where']}, "
-            f"then {WIDER_RADIUS} km, then the whole country.")
-
-
-def search_area(plan, attempt):
-    """Where this round searches: (where, distance in km). An empty `where` is the whole country."""
-    if attempt == 0 or not plan["where"]:
-        return plan["where"], RADIUS
-    if attempt == 1:
-        return plan["where"], WIDER_RADIUS
-    return "", RADIUS
+    """How the search would widen, told to the user before they approve."""
+    later = []
+    for titles, where, distance in search_steps(plan)[1:3]:  # at most two more rounds
+        if where and distance == RADIUS:
+            later.append(f"add {', '.join(titles)}")
+        elif where:
+            later.append(f"search {distance} km around {where}")
+        elif plan["where"]:
+            later.append("search the whole country")
+        else:
+            later.append(f"add {', '.join(titles)}")
+    if not later:
+        return "there is nothing wider to try, so the search stops."
+    return ", then ".join(later) + ". The figures then cover more than you asked for."
 
 
 def generate_search_plan(state: State):
@@ -192,7 +206,8 @@ def review_plan(state: State, config: RunnableConfig, *, store: BaseStore):
     plan = state["search_plan"]
     message = [
         "Search plan:",
-        f"  Job titles: {', '.join(plan['titles'])}",
+        f"  Job title: {plan['titles'][0]}",
+        f"  Extra titles, used only to widen: {', '.join(plan['titles'][1:]) or 'none'}",
         f"  Location: {plan['where'] or 'whole country'} ({plan['country']})",
         f"  Salaries in: {state['currency'] or CURRENCY[plan['country']]}",
         f"  Posted: {date_range(state['max_days_old'])}",
@@ -219,6 +234,7 @@ User's reply: {reply!r}
 If the reply accepts the plan (e.g. "yes go ahead", "looks good"), set approved to true.
 A reply that describes what they want (e.g. "the whole state", "just Austin") is a change, not a yes.
 `country` is always the country of `where`: whenever `where` changes, set `country` to match it.
+In `titles`, the first is the job title that is searched; the others are only used to widen.
 If it asks for any change, even together with a yes ("yes but in Pune"), set approved to false,
 make that change and copy every other value from the plan unchanged. A change can be to the job
 titles, location, salary currency, seniority, work mode, date range (`max_days_old`, in days)
@@ -268,9 +284,9 @@ For example "change location to Texas" or "move to California" needs "All of Tex
     }
 
 
-def ask_for_searches(prompt, plan, where):
-    """The model calls the search tool. Code keeps the calls to the approved titles and this
-    round's area, and adds any title the model skipped, so every run searches the same things."""
+def ask_for_searches(prompt, titles, where, country):
+    """The model calls the search tool. Code keeps the calls to this round's titles and area,
+    and adds any title the model skipped, so every run searches the same things."""
     asked = []
     for model in [llm, backup_llm]:
         try:
@@ -282,22 +298,21 @@ def ask_for_searches(prompt, plan, where):
         if asked:
             break
 
-    approved = {title.lower(): title for title in plan["titles"]}
-    chosen = [approved[what] for what in asked if what in approved]  # the model's order first
-    titles = dict.fromkeys(chosen + plan["titles"])  # then the skipped ones, without repeats
-    return [{"what": title, "where": where, "country": plan["country"]} for title in titles]
+    allowed = {title.lower(): title for title in titles}
+    chosen = [allowed[what] for what in asked if what in allowed]  # the model's order first
+    ordered = dict.fromkeys(chosen + titles)  # then the skipped ones, without repeats
+    return [{"what": title, "where": where, "country": country} for title in ordered]
 
 
 def search_jobs(state: State):
-    where, distance = search_area(state["search_plan"], state["attempts"])
-    prompt = f"""Search job postings with the tool, once for each job title in the plan.
-Plan: {state['search_plan']}
+    titles, where, distance = search_steps(state["search_plan"])[state["attempts"]]
+    prompt = f"""Search job postings with the tool, once for each of these job titles: {titles}
 Use each title unchanged as `what`, `where` = {where!r} and country = {state['country']!r}."""
 
     jobs = []
     searches = state["searches"]
     # The LLM only says which searches it wants. We run them here.
-    for arguments in ask_for_searches(prompt, state["search_plan"], where):
+    for arguments in ask_for_searches(prompt, titles, where, state["country"]):
         # The date range and distance come from the plan and the round, not from the LLM.
         result = search_job_postings.invoke(
             dict(arguments, max_days_old=state["max_days_old"], distance=distance))
@@ -499,6 +514,12 @@ def build_warnings(state: State):
             warning = f"'{search['what']}' matched {search['total']} postings but only {search['found']} were fetched."
             if warning not in warnings:  # the same search can run in several rounds
                 warnings.append(warning)
+
+    main_title = state["search_plan"]["titles"][0]
+    extras = [s["what"] for s in state["searches"] if s["what"] != main_title and s["found"]]
+    if extras:
+        warnings.append(f"Widened with other titles ({', '.join(dict.fromkeys(extras))}), "
+                        "so the figures include those roles.")
 
     place = state["search_plan"]["where"]
     if place and any(not search["where"] for search in state["searches"]):

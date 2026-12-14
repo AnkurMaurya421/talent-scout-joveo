@@ -51,8 +51,9 @@ Add a line whenever a new one is made.
 | Pay outliers | dropped if 5 times above or below the median (needs 5 or more figures) | monthly pay mixed in with yearly |
 | Predicted salaries | ignored | they are Adzuna's guess, not the employer's figure |
 | Still under the target after broadening | the brief says so in its warnings | the assessment asks for it |
-| Every round searches all approved titles; code adds any the model skips | the same request now searches the same things | the model chooses little in the tool call |
-| Broaden by distance: 30 km, 100 km, whole country | the titles are already all searched | figures may not be only for the city; the plan and the brief both say so |
+| Search the first title; the other two are only used to widen, one per round | the brief is about the asked role unless results are short | widened figures include other roles; the plan and the brief say so |
+| With no extra titles left, widen by distance: 100 km, then whole country | something is still left to try | figures may not be only for the city |
+| Code fixes each round's titles and area | the same request searches the same things | the model chooses little in the tool call |
 
 ## The LLM
 

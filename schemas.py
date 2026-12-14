@@ -88,7 +88,8 @@ class SearchPlan(SearchTerms):
 
 class PlanChange(SearchTerms):
     """The user's reply to the plan: an approval, or an edited plan."""
-    titles: List[str] = Field(description="Job titles after this reply, one list item per title",
+    titles: List[str] = Field(description="Job titles after this reply, one per item: the searched one "
+                                          "first, then the ones used only to widen",
                               min_length=1, max_length=6)  # room for titles the user adds
     approved: bool = Field(description="True only if the user says to go ahead, with no change requested. "
                                        "Asking for something is never approval, even if the plan already has it")
