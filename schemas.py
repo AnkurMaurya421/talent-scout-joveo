@@ -11,6 +11,11 @@ from pydantic import BaseModel, Field
 Country = Literal["at", "au", "be", "br", "ca", "ch", "de", "es", "fr", "gb",
                   "in", "it", "mx", "nl", "nz", "pl", "sg", "us", "za"]
 Outlook = Literal["Favourable", "Competitive", "Hard to fill"]
+# Optional details. Empty means the user did not say.
+Currency = Literal["", "AUD", "BRL", "CAD", "CHF", "EUR", "GBP", "INR",
+                   "MXN", "NZD", "PLN", "SGD", "USD", "ZAR"]
+Seniority = Literal["", "intern", "junior", "mid", "senior", "lead"]
+WorkMode = Literal["", "remote", "on-site", "hybrid"]
 
 
 class State(TypedDict):
@@ -52,16 +57,13 @@ class SkillBatch(TypedDict):
 class RequestCheck(BaseModel):
     role: str = Field(description="Singular job title from the request or answers, without seniority "
                                   "or remote words, empty if not given")
-    location: str = Field(description="City or state from the request or answers, empty if not given")
+    location: str = Field(description="City or state from the request or answers, empty if not given. "
+                                      "For 'the whole state', give the state's name")
     country: Literal[Country, "unsupported"] = Field(
         description="Country of the location. 'unsupported' only if it is clearly in a country not listed")
-    currency: Literal["", "AUD", "BRL", "CAD", "CHF", "EUR", "GBP", "INR",
-                      "MXN", "NZD", "PLN", "SGD", "USD", "ZAR"] = Field(
-        description="Currency the user asked to see salaries in, empty if they did not say")
-    seniority: Literal["", "intern", "junior", "mid", "senior", "lead"] = Field(
-        description="Seniority the user named, empty if they did not say")
-    work_mode: Literal["", "remote", "on-site", "hybrid"] = Field(
-        description="Work mode the user named, empty if they did not say")
+    currency: Currency = Field(description="Currency the user asked to see salaries in, empty if they did not say")
+    seniority: Seniority = Field(description="Seniority the user named, empty if they did not say")
+    work_mode: WorkMode = Field(description="Work mode the user named, empty if they did not say")
     questions: List[str] = Field(description="1-3 questions if anything is still ambiguous, else empty", max_length=3)
 
 
@@ -79,9 +81,18 @@ class SearchPlan(SearchTerms):
 
 
 class PlanChange(SearchTerms):
-    """A plan edited by the user, who may name a country Adzuna does not cover."""
+    """The user's reply to the plan: an approval, or an edited plan."""
+    titles: List[str] = Field(description="Job titles after this reply, one list item per title",
+                              min_length=1, max_length=6)  # room for titles the user adds
+    approved: bool = Field(description="True only if the user says to go ahead, with no change requested. "
+                                       "Asking for something is never approval, even if the plan already has it")
     country: Literal[Country, "unsupported"] = Field(
-        description="Country of `where`. 'unsupported' if that place is in a country not listed, e.g. Japan")
+        description="The country `where` is really in (Austin is 'us', Pune is 'in'), not the old plan's. "
+                    "'unsupported' if that place is in a country not listed, e.g. Japan")
+    currency: Currency = Field(description="Salary currency after this reply")
+    seniority: Seniority = Field(description="Seniority after this reply")
+    work_mode: WorkMode = Field(description="Work mode after this reply")
+    question: str = Field(description="One question if the requested change is too vague to apply, else empty")
 
 
 class PostingSkills(BaseModel):

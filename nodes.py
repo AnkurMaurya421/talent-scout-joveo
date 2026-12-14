@@ -1,5 +1,6 @@
 """One function per graph node. The LLM reads and writes text; code does the maths."""
 
+import json
 import os
 from collections import Counter  # counts how often each item appears
 from statistics import median, quantiles
@@ -23,6 +24,19 @@ backup_llm = ChatOpenAI(model=os.getenv("FALLBACK_MODEL", "gpt-4o"), temperature
 BATCH_SIZE = 50
 APPROVE_WORDS = ["", "yes", "y", "ok", "approve"]
 FEW_POSTINGS = 15  # below this the data is too thin to trust
+VAGUE_ROLES = ["engineer", "developer", "manager", "analyst", "consultant", "designer"]
+# What is clear and what needs a question. Used for the first request and for plan changes.
+CLEAR_RULES = """Ask a question only if:
+- the role is missing, or is a bare word like "engineer(s)", "developer" or "manager" with no
+  field before it: you must then ask which kind, and never guess one
+  (a seniority or remote word is not a field: "senior engineer" still needs the kind)
+- the location is missing, or is a large state or country and the user has not said
+  whether they mean all of it or one city, e.g. for "Texas" or "Karnataka" ask
+  "All of Texas, or one city?"
+These are already clear, never ask to narrow them further:
+- roles such as "Data Analyst", "Software Engineer", "Civil Engineer" or "Nurse"
+- a well-known city, or an answer like "the whole state" or "anywhere in the country"
+"""
 CURRENCY = {
     "at": "EUR", "au": "AUD", "be": "EUR", "br": "BRL", "ca": "CAD", "ch": "CHF", "de": "EUR",
     "es": "EUR", "fr": "EUR", "gb": "GBP", "in": "INR", "it": "EUR", "mx": "MXN", "nl": "EUR",
@@ -76,16 +90,7 @@ Never ask about skills, seniority, salary, experience or remote work.
 Seniority, work mode (remote or on-site) and currency are optional: fill them only if the
 user stated them, and never ask about them.
 Extract the role and location from the request. Do not invent either one.
-Ask a question only if:
-- the role is missing, or is a bare word like "engineer(s)" or "manager" with no field before it:
-  you must then ask which kind, and never guess one
-  (a seniority or remote word is not a field: "senior engineer" still needs the kind)
-- the location is missing, or is a large state or country and the user has not said
-  whether they mean all of it or one city
-These are already clear, never ask to narrow them further:
-- roles such as "Data Analyst", "Software Engineer", "Civil Engineer" or "Nurse"
-- a well-known city, or an answer like "the whole state" or "anywhere in the country"
-A clear answer settles that point: never ask about it again.
+{CLEAR_RULES}A clear answer settles that point: never ask about it again.
 Only if an answer is vague ("not sure", "anything"), ask that point again.
 When both role and location are clear, return an empty list of questions.""")
 
@@ -96,17 +101,11 @@ When both role and location are clear, return an empty list of questions.""")
 
     if check.questions:  # unclear: just ask
         return {"questions": check.questions}
+    question = vague_role_question(check.role)
+    if question:
+        return {"questions": [question]}
 
-    # Long-term memory: remember the currency this user asked for, across runs.
-    user_id = config.get("configurable", {}).get("user_id", "default")
-    namespace = ("preferences", user_id)
-    currency = check.currency
-    if currency:  # named now: save it
-        store.put(namespace, "currency", {"value": currency})
-    else:  # not named: use the saved one, if any
-        saved = store.get(namespace, "currency")
-        if saved:
-            currency = saved.value["value"]
+    currency = remember_currency(config, store, check.currency)
 
     return {  # clear: save what we understood
         "questions": [],
@@ -117,6 +116,25 @@ When both role and location are clear, return an empty list of questions.""")
         "seniority": check.seniority,
         "work_mode": check.work_mode,
     }
+
+
+def vague_role_question(role):
+    """A code check, because the LLM sometimes accepts a bare role and guesses the kind."""
+    word = role.strip().lower().rstrip("s")  # "developers" -> "developer"
+    if word in VAGUE_ROLES:
+        return f"Which kind of {word} do you mean?"
+    return ""
+
+
+def remember_currency(config, store, currency):
+    """Long-term memory: save the currency if one was named, else return the saved one."""
+    user_id = config.get("configurable", {}).get("user_id", "default")
+    namespace = ("preferences", user_id)
+    if currency:  # named now: save it
+        store.put(namespace, "currency", {"value": currency})
+        return currency
+    saved = store.get(namespace, "currency")
+    return saved.value["value"] if saved else ""
 
 
 def ask_user(state: State):
@@ -147,7 +165,7 @@ def generate_search_plan(state: State):
     return {"search_plan": plan.model_dump()}
 
 
-def review_plan(state: State):
+def review_plan(state: State, config: RunnableConfig, *, store: BaseStore):
     plan = state["search_plan"]
     message = [
         "Search plan:",
@@ -163,26 +181,57 @@ def review_plan(state: State):
         message.insert(0, state["plan_note"])
     reply = interrupt(message)  # second pause: nothing is fetched until approved
 
-    if reply.strip().lower() in APPROVE_WORDS:
+    if reply.strip().lower() in APPROVE_WORDS:  # obvious yes: no need to ask the LLM
         return {"plan_approved": True}
 
-    new_plan = ask_llm(PlanChange, f"""Change this job search plan as the user asks. Keep everything else.
-Plan: {plan}
-User's change: {reply!r}
-If the new location is in a country that is not an allowed value, set country to "unsupported".
-Never put a place under the wrong country.""")
+    current = dict(plan, currency=state["currency"], seniority=state["seniority"], work_mode=state["work_mode"])
+    change = ask_llm(PlanChange, f"""The user was shown this job search plan and asked to approve or change it.
+Plan: {json.dumps(current)}
+Question you asked about their last reply: {state.get('plan_note') or 'none'}
+User's reply: {reply!r}
 
-    if new_plan.country == "unsupported":  # keep the old plan and say why
-        note = f"There is no job data for {new_plan.where or 'that country'}, so the plan is unchanged."
+If the reply accepts the plan (e.g. "yes go ahead", "looks good"), set approved to true.
+A reply that describes what they want (e.g. "the whole state", "just Austin") is a change, not a yes.
+`country` is always the country of `where`: whenever `where` changes, set `country` to match it.
+If it asks for any change, even together with a yes ("yes but in Pune"), set approved to false,
+make that change and copy every other value from the plan unchanged. A change can be to the job
+titles, location, salary currency, seniority or work mode.
+About `titles`: copy them exactly unless the reply is about the job title or role.
+- "add X": keep every current title and add X at the end
+- "only X": just X
+- a different role ("change role to X"): X and its own variants replace the old titles
+If it is a refusal, set approved to false and change nothing.
+Never put a place under the wrong country: use "unsupported" for a country that is not allowed.
+
+If the new role or location is too vague, put a question in `question`, using these rules.
+For example "change location to Texas" or "move to California" needs "All of Texas, or one city?".
+{CLEAR_RULES}""")
+
+    titles = list(dict.fromkeys(change.titles))  # drop repeated titles, keep the order
+    new_plan = {"titles": titles, "where": change.where, "country": change.country,
+                "currency": change.currency, "seniority": change.seniority, "work_mode": change.work_mode}
+    # Approve only if nothing changed, so a change can never start a search unseen.
+    if change.approved and new_plan == current:
+        return {"plan_approved": True}
+
+    # A change we cannot apply: keep the old plan and say why.
+    if change.country == "unsupported":
+        note = f"There is no job data for {change.where or 'that country'}, so the plan is unchanged."
         return {"plan_approved": False, "plan_note": note}
+    question = vague_role_question(titles[0]) or change.question
+    if question:  # keep the old plan; the note also tells the LLM what the next reply answers
+        return {"plan_approved": False, "plan_note": f"About your change {reply!r}: {question}"}
 
     return {  # not approved yet: the changed plan is shown again
         "plan_approved": False,
         "plan_note": "",
-        "search_plan": new_plan.model_dump(),
-        "role": new_plan.titles[0],  # keep the brief in line with the new plan
-        "location": new_plan.where or "the whole country",
-        "country": new_plan.country,
+        "search_plan": {"titles": titles, "where": change.where, "country": change.country},
+        "role": titles[0],  # keep the brief in line with the new plan
+        "location": change.where or "the whole country",
+        "country": change.country,
+        "currency": remember_currency(config, store, change.currency),
+        "seniority": change.seniority,
+        "work_mode": change.work_mode,
     }
 
 
