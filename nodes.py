@@ -14,7 +14,7 @@ from langgraph.types import interrupt
 
 from schemas import (BatchSkills, BriefDraft, Demand, Insight, MarketBrief, PlanChange,
                      Recommendations, RequestCheck, SearchPlan, SkillBatch, State)
-from tools import search_job_postings
+from tools import search_job_postings, using_mock
 
 load_dotenv()
 llm = ChatOpenAI(model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"), temperature=0, max_retries=2)
@@ -442,8 +442,12 @@ def build_run_notes(state: State):
         rate = PER_USD[data["currency"]] / PER_USD[local]
         currency_note += f" (1 {local} = {rate:.4g} {data['currency']})"
 
+    source = "Mock data, not live Adzuna results"
+    if not using_mock():  # Adzuna's terms require this credit
+        source = "Job data from The Adzuna API (https://www.adzuna.co.uk/)"
+
     assumptions = [
-        "Mock data, not live Adzuna results",
+        source,
         currency_note,
         "Pay below 500 in the local currency is treated as hourly (x2080)",
         "Descriptions are snippets, so skill counts are a minimum",

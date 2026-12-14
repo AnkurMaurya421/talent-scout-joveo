@@ -10,9 +10,13 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
 
 from graph import graph
+from tools import using_mock
 
 st.title("Talent Market Scout")
-st.caption("Demo: the job postings are mock data, not live Adzuna results.")
+if using_mock():
+    st.caption("Demo: the job postings are mock data, not live Adzuna results.")
+else:
+    st.caption("Job data from [The Adzuna API](https://www.adzuna.co.uk/).")
 
 # Streamlit reruns this whole file after every click, so we keep things in session_state.
 if "user_id" not in st.session_state:

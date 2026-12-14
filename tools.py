@@ -1,17 +1,27 @@
-"""The jobs search exposed to the LLM. Uses the mock, so no Adzuna calls."""
+"""The jobs search exposed to the LLM. It calls the real Adzuna API, or the mock for testing."""
 
+import os
 import time
 
 from langchain_core.tools import tool
 
-from mock_adzuna import AdzunaError, search_jobs
+import adzuna
+import mock_adzuna
+from mock_adzuna import AdzunaError
 
 MAX_PAGES = 6  # 50 jobs per page
 MAX_TRIES = 3  # per page
 
 
+def using_mock():
+    """The mock is used when USE_MOCK=true, or when there are no Adzuna keys."""
+    has_keys = os.getenv("ADZUNA_APP_ID") and os.getenv("ADZUNA_APP_KEY")
+    return os.getenv("USE_MOCK", "").lower() == "true" or not has_keys
+
+
 def fetch_page(what, where, country, page):
     """One page of results. Rate limits, timeouts and server errors are tried again."""
+    search_jobs = mock_adzuna.search_jobs if using_mock() else adzuna.search_jobs
     for attempt in range(1, MAX_TRIES):
         try:
             return search_jobs(what, where, country, page)

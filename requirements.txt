@@ -4,3 +4,4 @@ langchain-core==0.3.86
 langchain-openai==0.3.35
 pydantic==2.13.5
 python-dotenv==1.2.1
+requests==2.32.5

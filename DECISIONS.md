@@ -17,6 +17,9 @@ Add a line whenever a new one is made.
 | Decision | Why | Cost |
 |---|---|---|
 | Use a mock of Adzuna (`mock_adzuna.py`) | no API costs, repeatable tests, can force errors | not real market data |
+| Live Adzuna when the keys are set; `USE_MOCK=true` forces the mock | real data for use, free data for tests | |
+| Live search matches the job title only (`title_only`) | keeps postings relevant | ads that word the title differently are missed |
+| Live search covers 30 km around a place | Adzuna's default is 5 km | a fixed radius for every city |
 | "data analyst" returns 50 real postings saved from one request | one realistic case | always rupee figures, whatever the country |
 | Other mock roles have four skills at known frequencies | the brief's skill counts can be checked | salaries are the same across roles |
 | Duplicates are removed by job id only | simple | a repost with a new id is counted again |
@@ -109,8 +112,8 @@ Add a line whenever a new one is made.
 
 ## Still open
 
-- Live Adzuna call: add `distance` (the default is 5 km), consider `title_only` and `max_days_old`, and catch connection errors.
-- Credit "The Adzuna API", with a link, wherever its data appears (their terms).
+- Consider `max_days_old`, so very old postings are left out.
+- The free Adzuna plan limits calls; one brief can use many of them.
 - Decide about the 50 real postings in the public repo.
 - Search plan has no date range or target number of postings.
 - "Not assessed" is a fourth outlook value; the assessment names three.
