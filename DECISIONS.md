@@ -49,6 +49,7 @@ Add a line whenever a new one is made.
 | Pay outliers | dropped if 5 times above or below the median (needs 5 or more figures) | monthly pay mixed in with yearly |
 | Predicted salaries | ignored | they are Adzuna's guess, not the employer's figure |
 | Still under 200 after broadening | the brief says so in its warnings | the assessment asks for it |
+| Broadening uses only approved titles; the place can widen to the whole country | a removed title must stay removed | figures may not be only for the city; the plan and the brief both say so |
 
 ## The LLM
 

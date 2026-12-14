@@ -143,6 +143,13 @@ def optional_details(state: State):
     return ", ".join(detail for detail in details if detail)
 
 
+def widening_note(plan):
+    """The limit of widening, told to the user before they approve."""
+    if not plan["where"]:
+        return "only these job titles are searched."
+    return f"only these job titles, but possibly the whole country, not just {plan['where']}."
+
+
 def generate_search_plan(state: State):
     plan = ask_llm(SearchPlan, f"Plan a job postings search for a {state['role']} in {state['location']} (country code {state['country']}).")
     return {"search_plan": plan.model_dump()}
@@ -155,7 +162,7 @@ def review_plan(state: State, config: RunnableConfig, *, store: BaseStore):
         f"  Job titles: {', '.join(plan['titles'])}",
         f"  Location: {plan['where'] or 'whole country'} ({plan['country']})",
         f"  Salaries in: {state['currency'] or CURRENCY[plan['country']]}",
-        "  If too few postings are found, the search is widened automatically.",
+        f"  With fewer than {MIN_POSTINGS} postings, the search is widened: {widening_note(plan)}",
         "Type 'yes' to approve, or describe what to change.",
     ]
     if optional_details(state):
@@ -218,8 +225,10 @@ For example "change location to Texas" or "move to California" needs "All of Tex
     }
 
 
-def ask_for_searches(prompt, plan):
-    """The searches the LLM wants to run, each with `what`, `where` and `country`."""
+def ask_for_searches(prompt, plan, broaden):
+    """The searches the LLM wants to run, kept to what the user approved."""
+    titles = [title.lower() for title in plan["titles"]]
+    places = [plan["where"].lower(), ""]  # the approved place, or the whole country
     for model in [llm, backup_llm]:
         try:
             # tool_choice="any" means the LLM must call the tool.
@@ -229,27 +238,34 @@ def ask_for_searches(prompt, plan):
 
         searches = [call["args"] for call in reply.tool_calls]
         complete = all("what" in s and "where" in s and "country" in s for s in searches)
-        if searches and complete:
+        if not complete:
+            continue
+        # Never search a title or place the user did not approve, e.g. one they removed.
+        searches = [s for s in searches
+                    if s["what"].lower() in titles and s["where"].lower() in places
+                    and s["country"] == plan["country"]]
+        if searches:
             return searches
 
-    # Neither model gave a usable call, so search exactly what the plan says.
-    return [{"what": plan["titles"][0], "where": plan["where"], "country": plan["country"]}]
+    # Neither model gave a usable call, so build it from the plan.
+    where = "" if broaden else plan["where"]
+    return [{"what": title, "where": where, "country": plan["country"]} for title in plan["titles"]]
 
 
 def search_jobs(state: State):
     prompt = f"""Search job postings with the tool.
 Plan: {state['search_plan']}
 Country: {state['country']}
-Use a title from the plan, unchanged, as `what`."""
+Use a title from the plan, unchanged, as `what`. Never use any other title."""
     if state["attempts"]:
         prompt += f"""Only {len(state['postings'])} postings found so far. Broaden the search.
 Searches already made: {state['searches']}
-Try another title, or a wider location (empty `where` means the whole country)."""
+Make a search not made yet: another title from the plan, or the whole country (empty `where`)."""
 
     jobs = []
     searches = state["searches"]
     # The LLM only says which searches it wants. We run them here.
-    for arguments in ask_for_searches(prompt, state["search_plan"]):
+    for arguments in ask_for_searches(prompt, state["search_plan"], broaden=state["attempts"] > 0):
         result = search_job_postings.invoke(arguments)
         jobs = jobs + result["jobs"]
 
@@ -424,6 +440,10 @@ def build_warnings(state: State):
             warning = f"'{search['what']}' matched {search['total']} postings but only {search['found']} were fetched."
             if warning not in warnings:  # the same search can run in several rounds
                 warnings.append(warning)
+
+    place = state["search_plan"]["where"]
+    if place and any(not search["where"] for search in state["searches"]):
+        warnings.append(f"The search was widened to the whole country, so the figures are not only for {place}.")
 
     dropped = state["analysis"]["salary_dropped"]
     if dropped:
