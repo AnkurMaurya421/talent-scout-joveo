@@ -19,7 +19,7 @@ Add a line whenever a new one is made.
 | Use a mock of Adzuna (`mock_adzuna.py`) | no API costs, repeatable tests, can force errors | not real market data |
 | Live Adzuna when the keys are set; `USE_MOCK=true` forces the mock | real data for use, free data for tests | |
 | Live search matches the job title only (`title_only`) | keeps postings relevant | ads that word the title differently are missed |
-| Live search covers 30 km around a place | Adzuna's default is 5 km | a fixed radius for every city |
+| Live search starts 30 km around a place | Adzuna's default is 5 km | a fixed radius for every city |
 | "data analyst" returns 50 real postings saved from one request | one realistic case | always rupee figures, whatever the country |
 | Other mock roles have four skills at known frequencies | the brief's skill counts can be checked | salaries are the same across roles |
 | Duplicates are removed by job id only | simple | a repost with a new id is counted again |
@@ -46,11 +46,13 @@ Add a line whenever a new one is made.
 | Pages per search | 6 (300 postings) | keeps requests bounded; a warning says if more matched |
 | Thin data warning | under 15 postings | too few to trust |
 | Confidence tags | High: 50 or more, Medium: 15 or more, else Low | 15 matches the thin data limit |
-| Pay under 500 | treated as hourly (x2080) | an assumption: Adzuna states no pay period |
+| Pay period | converted when the ad states an amount with "per month/day/hour" that equals the salary figure | Adzuna has no period field; a period left out of the 500 characters is missed |
+| Pay under 500 with no stated period | treated as hourly (x2080) | an assumption |
 | Pay outliers | dropped if 5 times above or below the median (needs 5 or more figures) | monthly pay mixed in with yearly |
 | Predicted salaries | ignored | they are Adzuna's guess, not the employer's figure |
 | Still under the target after broadening | the brief says so in its warnings | the assessment asks for it |
-| Broadening uses only approved titles; the place can widen to the whole country | a removed title must stay removed | figures may not be only for the city; the plan and the brief both say so |
+| Every round searches all approved titles; code adds any the model skips | the same request now searches the same things | the model chooses little in the tool call |
+| Broaden by distance: 30 km, 100 km, whole country | the titles are already all searched | figures may not be only for the city; the plan and the brief both say so |
 
 ## The LLM
 

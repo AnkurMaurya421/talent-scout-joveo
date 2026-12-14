@@ -34,7 +34,8 @@ def route_after_review(state: State):
 def route_after_collect(state: State):
     too_few = len(state["postings"]) < state["target_postings"]
     retries_left = state["attempts"] <= MAX_RETRIES  # first search + 2 retries
-    if too_few and retries_left:
+    can_widen = state["search_plan"]["where"] != ""  # a whole-country search has nothing wider
+    if too_few and retries_left and can_widen:
         return "search_jobs"
 
     # One Send per batch: each starts its own copy of extract_skills, all at the same time.

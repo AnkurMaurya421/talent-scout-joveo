@@ -19,31 +19,32 @@ def using_mock():
     return os.getenv("USE_MOCK", "").lower() == "true" or not has_keys
 
 
-def fetch_page(what, where, country, page, max_days_old):
+def fetch_page(what, where, country, page, max_days_old, distance):
     """One page of results. Rate limits, timeouts and server errors are tried again."""
     search_jobs = mock_adzuna.search_jobs if using_mock() else adzuna.search_jobs
     for attempt in range(1, MAX_TRIES):
         try:
-            return search_jobs(what, where, country, page, max_days_old=max_days_old)
+            return search_jobs(what, where, country, page, max_days_old=max_days_old, distance=distance)
         except TimeoutError:
             pass
         except AdzunaError as error:
             if error.status != 429 and error.status < 500:
                 raise  # for example a wrong key: trying again will not help
         time.sleep(attempt)  # wait 1 second, then 2
-    return search_jobs(what, where, country, page, max_days_old=max_days_old)  # last try
+    return search_jobs(what, where, country, page, max_days_old=max_days_old, distance=distance)  # last try
 
 
 @tool
-def search_job_postings(what: str, where: str, country: str, max_days_old: int = 0) -> dict:
+def search_job_postings(what: str, where: str, country: str, max_days_old: int = 0,
+                        distance: int = 30) -> dict:
     """Search job postings. `what` is a plain job title such as "Data Analyst", `where` a city or state
     (empty string searches the whole country), `country` a two-letter code, `max_days_old` the date
-    range in days (0 for any age)."""
+    range in days (0 for any age), `distance` the radius in km around `where`."""
     jobs = []
     total = 0  # how many postings matched, even if we fetch fewer
     try:
         for page in range(1, MAX_PAGES + 1):
-            data = fetch_page(what, where, country, page, max_days_old)
+            data = fetch_page(what, where, country, page, max_days_old, distance)
             jobs = jobs + data["results"]
             total = data["count"]
 

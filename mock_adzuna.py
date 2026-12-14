@@ -126,7 +126,7 @@ def _jobs_for(what, where, country):
     return jobs  # empty for an unknown role
 
 
-def search_jobs(what, where="", country="in", page=1, results_per_page=50, max_days_old=0):
+def search_jobs(what, where="", country="in", page=1, results_per_page=50, max_days_old=0, distance=30):
     what, where = what.strip().lower(), where.strip()
 
     # Error triggers: put the word anywhere in `what`.

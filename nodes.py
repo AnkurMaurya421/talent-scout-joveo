@@ -27,6 +27,12 @@ DEFAULT_DAYS = 90  # date range, unless the user names one
 DEFAULT_TARGET = 100  # postings to aim for; with fewer, the search is widened (at most twice)
 MAX_DAYS = 3650
 MAX_TARGET = 900  # the most that three search rounds are likely to reach
+RADIUS = 30  # km around a place in the first round
+WIDER_RADIUS = 100  # km in the second round; the third searches the whole country
+# An amount followed by its period, e.g. "50,000 per month" or "25k a month"
+PAY_PERIOD = re.compile(r"(\d+(?:,\d+)*(?:\.\d+)?)\s*(k)?\s*(?:/-)?\s*"
+                        r"(per hour|an hour|/ ?hour|/ ?hr|per day|a day|/ ?day|per month|a month|/ ?month|monthly|p\.m\.)",
+                        re.IGNORECASE)
 APPROVE_WORDS = ["", "yes", "y", "ok", "approve"]
 FEW_POSTINGS = 15  # below this the data is too thin to trust
 VAGUE_ROLES = ["engineer", "developer", "manager", "analyst", "consultant", "designer"]
@@ -163,8 +169,18 @@ def date_range(days):
 def widening_note(plan):
     """The limit of widening, told to the user before they approve."""
     if not plan["where"]:
-        return "only these job titles are searched."
-    return f"only these job titles, but possibly the whole country, not just {plan['where']}."
+        return "there is no wider area to try, so the search stops."
+    return (f"only these job titles, first {RADIUS} km around {plan['where']}, "
+            f"then {WIDER_RADIUS} km, then the whole country.")
+
+
+def search_area(plan, attempt):
+    """Where this round searches: (where, distance in km). An empty `where` is the whole country."""
+    if attempt == 0 or not plan["where"]:
+        return plan["where"], RADIUS
+    if attempt == 1:
+        return plan["where"], WIDER_RADIUS
+    return "", RADIUS
 
 
 def generate_search_plan(state: State):
@@ -252,55 +268,46 @@ For example "change location to Texas" or "move to California" needs "All of Tex
     }
 
 
-def ask_for_searches(prompt, plan, broaden):
-    """The searches the LLM wants to run, kept to what the user approved."""
-    titles = [title.lower() for title in plan["titles"]]
-    places = [plan["where"].lower(), ""]  # the approved place, or the whole country
+def ask_for_searches(prompt, plan, where):
+    """The model calls the search tool. Code keeps the calls to the approved titles and this
+    round's area, and adds any title the model skipped, so every run searches the same things."""
+    asked = []
     for model in [llm, backup_llm]:
         try:
             # tool_choice="any" means the LLM must call the tool.
             reply: Any = model.bind_tools([search_job_postings], tool_choice="any").invoke(prompt)
         except Exception:
             continue  # this model failed, try the next one
+        asked = [str(call["args"].get("what", "")).lower() for call in reply.tool_calls]
+        if asked:
+            break
 
-        searches = [call["args"] for call in reply.tool_calls]
-        complete = all("what" in s and "where" in s and "country" in s for s in searches)
-        if not complete:
-            continue
-        # Never search a title or place the user did not approve, e.g. one they removed.
-        searches = [s for s in searches
-                    if s["what"].lower() in titles and s["where"].lower() in places
-                    and s["country"] == plan["country"]]
-        if searches:
-            return searches
-
-    # Neither model gave a usable call, so build it from the plan.
-    where = "" if broaden else plan["where"]
-    return [{"what": title, "where": where, "country": plan["country"]} for title in plan["titles"]]
+    approved = {title.lower(): title for title in plan["titles"]}
+    chosen = [approved[what] for what in asked if what in approved]  # the model's order first
+    titles = dict.fromkeys(chosen + plan["titles"])  # then the skipped ones, without repeats
+    return [{"what": title, "where": where, "country": plan["country"]} for title in titles]
 
 
 def search_jobs(state: State):
-    prompt = f"""Search job postings with the tool.
+    where, distance = search_area(state["search_plan"], state["attempts"])
+    prompt = f"""Search job postings with the tool, once for each job title in the plan.
 Plan: {state['search_plan']}
-Country: {state['country']}
-Use a title from the plan, unchanged, as `what`. Never use any other title."""
-    if state["attempts"]:
-        prompt += f"""Only {len(state['postings'])} postings found so far. Broaden the search.
-Searches already made: {state['searches']}
-Make a search not made yet: another title from the plan, or the whole country (empty `where`)."""
+Use each title unchanged as `what`, `where` = {where!r} and country = {state['country']!r}."""
 
     jobs = []
     searches = state["searches"]
     # The LLM only says which searches it wants. We run them here.
-    for arguments in ask_for_searches(prompt, state["search_plan"], broaden=state["attempts"] > 0):
-        # The date range comes from the approved plan, not from the LLM.
-        result = search_job_postings.invoke(dict(arguments, max_days_old=state["max_days_old"]))
+    for arguments in ask_for_searches(prompt, state["search_plan"], where):
+        # The date range and distance come from the plan and the round, not from the LLM.
+        result = search_job_postings.invoke(
+            dict(arguments, max_days_old=state["max_days_old"], distance=distance))
         jobs = jobs + result["jobs"]
 
         record = {
             "what": arguments["what"],
             "where": arguments["where"],
             "country": arguments["country"],
+            "distance_km": distance if arguments["where"] else None,
             "found": len(result["jobs"]),
             "total": result["total"],
             "error": result["error"],
@@ -316,6 +323,21 @@ def collect_results(state: State):
     for job in state["postings"] + state["search_results"]:
         jobs_by_id[job["id"]] = job
     return {"postings": list(jobs_by_id.values())}
+
+
+def times_per_year(job):
+    """How often the ad says its pay is paid, or None. The amount in the text must be the job's
+    own salary figure, so "monthly targets" or a monthly bonus change nothing."""
+    figures = {round(value) for value in (job.get("salary_min"), job.get("salary_max")) if value}
+    for amount, thousand, period in PAY_PERIOD.findall(job.get("description", "")):
+        value = float(amount.replace(",", "")) * (1000 if thousand else 1)
+        if round(value) in figures:
+            if "hour" in period.lower() or "hr" in period.lower():
+                return 2080
+            if "day" in period.lower():
+                return 260
+            return 12
+    return None
 
 
 def yearly_salary(job):
@@ -334,6 +356,9 @@ def yearly_salary(job):
     else:
         return None
 
+    times = times_per_year(job)
+    if times:  # the ad says what period the figure is for
+        return pay * times
     if pay < 500:  # a number this small is an hourly rate
         pay = pay * 2080  # working hours in a year
     return pay
@@ -396,12 +421,15 @@ def analyze_results(state: State):
         skill_counts.update(set(skills))  # set: count once per posting
 
     salaries = []
+    converted = 0  # figures the ad itself gave per month, day or hour
     employers = Counter()
     dates = []
     for job in postings:
         pay = yearly_salary(job)
         if pay is not None:
             salaries.append(pay)
+            if times_per_year(job):
+                converted += 1
 
         company = job.get("company", {})
         employers[company.get("display_name", "Unknown")] += 1
@@ -436,6 +464,7 @@ def analyze_results(state: State):
         "salary_dropped": len(salaries) - len(plausible),
         "currency": currency,
         "local_currency": local_currency,
+        "pay_converted": converted,
     }
     return {"analysis": analysis}
 
@@ -460,8 +489,10 @@ def build_warnings(state: State):
     if count < FEW_POSTINGS:
         warnings.append(f"Only {count} postings found after {state['attempts']} search rounds. Treat this as directional only.")
     elif count < state["target_postings"]:
-        warnings.append(f"Only {count} postings found after {state['attempts']} search rounds, "
-                        f"short of the {state['target_postings']} aimed for, even after broadening.")
+        warning = f"Only {count} postings found, short of the {state['target_postings']} aimed for"
+        if state["attempts"] > 1:
+            warning += f", even after {state['attempts']} search rounds"
+        warnings.append(warning + ".")
 
     for search in state["searches"]:
         if search["total"] > search["found"]:
@@ -472,6 +503,8 @@ def build_warnings(state: State):
     place = state["search_plan"]["where"]
     if place and any(not search["where"] for search in state["searches"]):
         warnings.append(f"The search was widened to the whole country, so the figures are not only for {place}.")
+    elif any(search.get("distance_km") == WIDER_RADIUS for search in state["searches"]):
+        warnings.append(f"The search was widened to {WIDER_RADIUS} km around {place}.")
 
     dropped = state["analysis"]["salary_dropped"]
     if dropped:
@@ -498,7 +531,8 @@ def build_run_notes(state: State):
         source,
         f"Date range: {date_range(state['max_days_old'])}; target {state['target_postings']} postings",
         currency_note,
-        "Pay below 500 in the local currency is treated as hourly (x2080)",
+        f"{data['pay_converted']} pay figure(s) converted to yearly because the ad states a period; "
+        "otherwise pay below 500 is treated as hourly (x2080) and the rest as yearly",
         "Descriptions are snippets, so skill counts are a minimum",
         "Duplicates are removed by id only, so reposts with new ids are counted again",
     ]
