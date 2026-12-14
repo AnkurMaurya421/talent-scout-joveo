@@ -58,24 +58,6 @@ def ask_llm(schema, prompt) -> Any:
     return model.invoke(prompt)
 
 
-def ask_for_searches(prompt, plan):
-    """The searches the LLM wants to run, each with `what`, `where` and `country`."""
-    for model in [llm, backup_llm]:
-        try:
-            # tool_choice="any" means the LLM must call the tool.
-            reply: Any = model.bind_tools([search_job_postings], tool_choice="any").invoke(prompt)
-        except Exception:
-            continue  # this model failed, try the next one
-
-        searches = [call["args"] for call in reply.tool_calls]
-        complete = all("what" in s and "where" in s and "country" in s for s in searches)
-        if searches and complete:
-            return searches
-
-    # Neither model gave a usable call, so search exactly what the plan says.
-    return [{"what": plan["titles"][0], "where": plan["where"], "country": plan["country"]}]
-
-
 def check_input(state: State, config: RunnableConfig, *, store: BaseStore):
     check = ask_llm(RequestCheck, f"""You check a hiring request before a job market search.
 Request: {state['request']!r}
@@ -233,6 +215,24 @@ For example "change location to Texas" or "move to California" needs "All of Tex
         "seniority": change.seniority,
         "work_mode": change.work_mode,
     }
+
+
+def ask_for_searches(prompt, plan):
+    """The searches the LLM wants to run, each with `what`, `where` and `country`."""
+    for model in [llm, backup_llm]:
+        try:
+            # tool_choice="any" means the LLM must call the tool.
+            reply: Any = model.bind_tools([search_job_postings], tool_choice="any").invoke(prompt)
+        except Exception:
+            continue  # this model failed, try the next one
+
+        searches = [call["args"] for call in reply.tool_calls]
+        complete = all("what" in s and "where" in s and "country" in s for s in searches)
+        if searches and complete:
+            return searches
+
+    # Neither model gave a usable call, so search exactly what the plan says.
+    return [{"what": plan["titles"][0], "where": plan["where"], "country": plan["country"]}]
 
 
 def search_jobs(state: State):
