@@ -1,0 +1,115 @@
+# Decisions
+
+Every choice made so far, big or small: what was decided, why, and what it costs.
+Add a line whenever a new one is made.
+
+## How we work
+
+| Decision | Why |
+|---|---|
+| Plain, beginner-level Python | every line must be explainable in the interview |
+| Build one step at a time, one commit per step | easy to follow and to undo |
+| Start with a skeleton graph of empty nodes | check the flow before adding logic |
+| Fix prompts and reliability before adding the live Adzuna call | test for free on predictable data first |
+
+## Data
+
+| Decision | Why | Cost |
+|---|---|---|
+| Use a mock of Adzuna (`mock_adzuna.py`) | no API costs, repeatable tests, can force errors | not real market data |
+| "data analyst" returns 50 real postings saved from one request | one realistic case | always rupee figures, whatever the country |
+| Other mock roles have four skills at known frequencies | the brief's skill counts can be checked | salaries are the same across roles |
+| Duplicates are removed by job id only | simple | a repost with a new id is counted again |
+| Skills are read from the description snippet | Adzuna cuts descriptions at 500 characters | skill counts are a minimum |
+
+## Graph
+
+| Decision | Why | Cost |
+|---|---|---|
+| No intake node; defaults are passed when the graph is invoked | simpler | `graph.py` and `app.py` both list the defaults |
+| Two pauses: clarifying questions and plan approval | nothing is searched until the user agrees | one extra step for the user |
+| One `stop` node for every run that ends without a brief | both endings did the same thing | |
+| Skill batches of 50 run in parallel with `Send` | faster on large results | |
+| `MemorySaver` checkpointer | enough to pause and resume | runs are lost on restart |
+
+## Limits and thresholds
+
+| Setting | Value | Why |
+|---|---|---|
+| Search again if fewer than | 200 postings | the assessment mentions 200, but as the point where batching is needed, not a minimum |
+| Extra search rounds | 2 | the assessment says broaden at most twice |
+| Clarifying rounds | 3 | never continue while unclear, never loop forever |
+| Pages per search | 6 (300 postings) | keeps requests bounded; a warning says if more matched |
+| Thin data warning | under 15 postings | too few to trust |
+| Confidence tags | High: 50 or more, Medium: 15 or more, else Low | 15 matches the thin data limit |
+| Pay under 500 | treated as hourly (x2080) | an assumption: Adzuna states no pay period |
+| Pay outliers | dropped if 5 times above or below the median (needs 5 or more figures) | monthly pay mixed in with yearly |
+| Predicted salaries | ignored | they are Adzuna's guess, not the employer's figure |
+
+## The LLM
+
+| Decision | Why | Cost |
+|---|---|---|
+| The LLM reads and writes text; code does the maths | numbers can be traced to postings | numbers written inside summary text are not checked |
+| `gpt-4o-mini` at temperature 0 | cheap and steady | it misreads some wordings |
+| One retry, then `gpt-4o` as fallback | a retry may repeat the same mistake | up to 9 requests before failing |
+| Pydantic structured output for every answer except the search call | answers have a fixed shape | |
+| The search is a tool bound to the model | required by the assessment | the plan is used if both models fail to call it |
+
+## Understanding the request
+
+| Decision | Why |
+|---|---|
+| Only role and location are ever asked about | everything else is optional |
+| Bare roles (engineer, developer, manager, analyst, consultant, designer) are checked in code | the model sometimes guessed the kind |
+| A large state or country is questioned: all of it, or one city? | the pay and demand differ |
+| Plan changes get the same checks as the first request | a change must not slip past them |
+| A search starts only on a yes with nothing changed | a change can never start a search unseen |
+| An unsupported country asks for another location | keeps the role, instead of ending the run |
+
+## Countries and money
+
+| Decision | Why | Cost |
+|---|---|---|
+| Support the 19 countries in Adzuna's API spec | that is what the jobs API covers | another API would need a new list |
+| Salaries are shown in the country's currency unless the user asks otherwise | Adzuna pays in local currency | |
+| Exchange rates are fixed, approximate values in `nodes.py` | simple, no second API | check them before submitting |
+| Currency is remembered with a LangGraph `InMemoryStore` | stretch goal: long-term memory | lost on restart or page refresh |
+| Only currency is remembered | it is about the user; role and seniority change with each search | |
+| No username or login | a hidden id per browser visit is enough | |
+
+## Seniority and work mode
+
+**Accept them, show them, do not filter by them.** Left this way for simplicity.
+
+- Why: Adzuna has no filter for seniority or remote/on-site.
+- The user is told on the search plan ("Adzuna cannot filter by this") and in the brief's run notes.
+- Cost: a senior request gets salaries for all levels.
+- Later, if wanted: search with the word "Senior", and fall back to all levels with a warning.
+
+## Errors
+
+| Decision | Why |
+|---|---|
+| Timeouts, rate limits and server errors from the jobs API are retried | they are usually temporary |
+| If data still cannot be fetched, the brief says so ("Not assessed") | no guessing |
+| With zero postings, code writes the brief | the LLM cannot invent numbers |
+| Any other error shows a short message | no crash or long traceback; the search must be started again |
+
+## Web app
+
+| Decision | Why |
+|---|---|
+| Streamlit, deployed from GitHub | smallest amount of web code |
+| `thread_id` per search, `user_id` per visit | one holds a run, the other the preferences |
+| API keys go in `.env` locally and in Streamlit Secrets | never in the repo |
+
+## Still open
+
+- Live Adzuna call: add `distance` (the default is 5 km), consider `title_only` and `max_days_old`, and catch connection errors.
+- Credit "The Adzuna API", with a link, wherever its data appears (their terms).
+- Decide about the 50 real postings in the public repo.
+- Search plan has no date range or target number of postings.
+- "Not assessed" is a fourth outlook value; the assessment names three.
+- Merge skill spellings such as "AutoCAD" and "Auto CAD".
+- README, `.env.example`, `samples/`, one-page write-up, demo video.
