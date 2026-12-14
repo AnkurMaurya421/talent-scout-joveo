@@ -89,15 +89,18 @@ if __name__ == "__main__":
     # The request, plus empty starting values. The nodes fill in the rest.
     request = input("What are you hiring for? ")
     start: Any = {"request": request, "qa": [], "searches": [], "postings": [], "attempts": 0}
-    result = graph.invoke(start, config)
+    try:
+        result = graph.invoke(start, config)
 
-    while "__interrupt__" in result:  # the graph is paused
-        questions = result["__interrupt__"][0].value
-        for question in questions:
-            print(question)
-        reply = input("> ")
-        result = graph.invoke(Command(resume=reply), config)  # continue with the answer
+        while "__interrupt__" in result:  # the graph is paused
+            questions = result["__interrupt__"][0].value
+            for question in questions:
+                print(question)
+            reply = input("> ")
+            result = graph.invoke(Command(resume=reply), config)  # continue with the answer
 
-    if result["brief"]:  # empty when we stopped without a brief
-        print(json.dumps(result["brief"], indent=2))
-    print(result["markdown"])
+        if result["brief"]:  # empty when we stopped without a brief
+            print(json.dumps(result["brief"], indent=2))
+        print(result["markdown"])
+    except Exception as error:  # safety net: anything the nodes did not handle
+        print(f"Something went wrong ({type(error).__name__}: {error}). Please start a new search.")
