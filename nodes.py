@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from collections import Counter  # counts how often each item appears
 from statistics import median, quantiles
 from typing import Any
@@ -526,37 +527,83 @@ def build_demand(data):
 
 def empty_brief(state: State):
     """No postings: write the brief ourselves, so the LLM cannot fill the gap with guesses."""
-    search_failed = any(search["error"] for search in state["searches"])
-    if search_failed:
-        summary = "Job data could not be fetched, so the market could not be assessed. Please try again later."
-        reason = "The job search failed"
-    else:
-        summary = f"No postings were found for {state['role']} in {state['location']}. Try another title or a wider location."
-        reason = "No postings to judge from"
-
     brief = MarketBrief(
-        summary=summary,
+        summary=f"No postings were found for {state['role']} in {state['location']}. Try another title or a wider location.",
         demand=build_demand(state["analysis"]),
         insights=[],
         recommendations=Recommendations(job_title=state["role"], salary_band="Not enough pay data", top_skills=[]),
-        outlook="Not assessed",
-        outlook_reason=reason,
+        outlook="Hard to fill",
+        outlook_reason="No matching postings, so this rests on no evidence; check the title and location first",
         warnings=build_warnings(state),
         run_notes=build_run_notes(state),
     )
     return brief.model_dump()
 
 
+def numbers_in(text):
+    """Every number written in a text, e.g. "1,450,000" -> 1450000.0. Digits inside words are skipped."""
+    found = re.findall(r"(?<![A-Za-z0-9])\d+(?:,\d+)*(?:\.\d+)?", text)
+    return {float(number.replace(",", "")) for number in found}
+
+
+def allowed_numbers(state, data):
+    """The numbers the LLM may quote: the ones in our data, and their percentages."""
+    allowed = numbers_in(json.dumps(data))
+    allowed |= {state["target_postings"], state["max_days_old"], state["attempts"]}
+    counts = [count for _, count in data["top_skills"] + data["top_employers"]]
+    counts += [data["salary_postings"], data["pay_disclosed"]]
+    allowed |= {round(100 * count / data["postings"]) for count in counts}
+    return allowed
+
+
+def wrong_numbers(text, allowed):
+    """Numbers in the text that are not in the data."""
+    text = re.sub(r"\b(25|50|75)(th|%)", "", text)  # "25th to 75th percentile", "middle 50%"
+    return sorted(numbers_in(text) - allowed)
+
+
+def postings_behind(finding, data):
+    """How many postings support a finding, taken from our own counts."""
+    if finding.about == "demand":
+        return data["postings"]
+    if finding.about == "salary":
+        return data["salary_postings"]
+
+    counted = data["top_skills"] if finding.about == "skills" else data["top_employers"]
+    named = []  # counts of the skills or employers the sentence names
+    for name, count in counted:
+        if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", finding.text, re.IGNORECASE):
+            named.append(count)
+    return min(named, default=0)  # the weakest one; 0 if none of them is something we counted
+
+
+def write_draft(state, data, prompt):
+    """Ask for the brief's text. If it quotes numbers we do not have, ask once more."""
+    allowed = allowed_numbers(state, data)
+    draft = ask_llm(BriefDraft, prompt)
+    texts = [draft.summary, draft.outlook_reason] + [finding.text for finding in draft.findings]
+    wrong = wrong_numbers(" ".join(texts), allowed)
+    if wrong:
+        draft = ask_llm(BriefDraft, prompt + f"""
+Your last answer used numbers that are not in the data: {wrong}. Use only numbers from the data,
+or write the sentence without a number.""")
+    return draft, allowed
+
+
 def validate_brief(state: State):
     data = state["analysis"]
     if data["postings"] == 0:
+        if any(search["error"] for search in state["searches"]):  # nothing was measured: no brief
+            message = "Job data could not be fetched, so no brief was written. Please try again later."
+            return {"brief": {}, "markdown": message}
         return {"brief": empty_brief(state)}
 
-    draft = ask_llm(BriefDraft, f"""Write a talent market brief for {state['role']} in {state['location']}.
+    draft, allowed = write_draft(state, data, f"""Write a talent market brief for {state['role']} in {state['location']}.
 Use only these numbers, never invent any: {data}
 Salaries are per year. Skills come from short description snippets, so counts are a minimum.
 `oldest` and `newest` are the dates postings were published.
-postings_behind is the number of postings supporting that one finding (e.g. a skill's own count).
+Write numbers exactly as given, never rounded or shortened (no "1.4 million" or "lakh").
+Do not add numbers together or work out new ones.
 Outlook is about how hard it is to hire: Favourable = plenty of talent relative to demand,
 Competitive = many employers chasing the same people, Hard to fill = scarce talent or high demand.
 If there are few or no postings, say so plainly.
@@ -571,12 +618,29 @@ The postings are NOT filtered by that, so never claim the numbers are specific t
     else:
         band = "Not enough pay data"
 
+    # Anything still quoting a number we do not have is left out.
+    removed = 0
     insights = []
     for finding in draft.findings:
-        # The LLM cannot claim more postings than we have.
-        count = min(finding.postings_behind, data["postings"])
+        if wrong_numbers(finding.text, allowed):
+            removed += 1
+            continue
+        count = postings_behind(finding, data)
         insight = Insight(text=finding.text, postings_behind=count, confidence=confidence_tag(count))
         insights.append(insight)
+
+    summary = draft.summary
+    if wrong_numbers(summary, allowed):
+        removed += 1
+        summary = f"{data['postings']} postings were analysed for {state['role']} in {state['location']}."
+    outlook_reason = draft.outlook_reason
+    if wrong_numbers(outlook_reason, allowed):
+        removed += 1
+        outlook_reason = "See the demand and pay figures above"
+
+    warnings = build_warnings(state)
+    if removed:
+        warnings.append(f"Replaced or removed {removed} statement(s) whose numbers did not match the data.")
 
     # Skills also come from our own counts, so each one can be traced to postings.
     top_skills = [f"{skill} ({count} of {data['postings']})" for skill, count in data["top_skills"][:5]]
@@ -589,13 +653,13 @@ The postings are NOT filtered by that, so never claim the numbers are specific t
 
     # Pydantic checks every field here, and raises an error if one is wrong.
     brief = MarketBrief(
-        summary=draft.summary,
+        summary=summary,
         demand=build_demand(data),
         insights=insights,
         recommendations=recommendations,
         outlook=draft.outlook,
-        outlook_reason=draft.outlook_reason,
-        warnings=build_warnings(state),
+        outlook_reason=outlook_reason,
+        warnings=warnings,
         run_notes=build_run_notes(state),
     )
     return {"brief": brief.model_dump()}  # model_dump: object -> dictionary
@@ -603,6 +667,8 @@ The postings are NOT filtered by that, so never claim the numbers are specific t
 
 def generate_output(state: State):
     brief = state["brief"]
+    if not brief:  # no brief was written; `markdown` already says why
+        return {}
     advice = brief["recommendations"]
     skills = ", ".join(advice["top_skills"])
 
@@ -629,7 +695,7 @@ def generate_output(state: State):
     lines.append("")
     lines.append("## Insights")
     if not brief["insights"]:
-        lines.append("- None: there are no postings to analyse.")
+        lines.append("- None.")
     for insight in brief["insights"]:
         lines.append(f"- [{insight['confidence']}] {insight['text']} ({insight['postings_behind']} postings)")
 

@@ -113,12 +113,15 @@ class BatchSkills(BaseModel):
 
 
 class Finding(BaseModel):
-    text: str
-    postings_behind: int = Field(description="How many postings support this finding")
+    text: str = Field(description="One full sentence a recruiter can read on its own, with its figure")
+    about: Literal["demand", "salary", "skills", "employers"] = Field(
+        description="What the sentence is about. demand: how many postings there are, "
+                                  "or when they were posted. salary: pay. skills or employers: which ones, "
+                                  "named in the sentence as in the data")
 
 
 class BriefDraft(BaseModel):
-    """What the LLM writes. Numbers and confidence tags are added by code."""
+    """What the LLM writes. Code checks its numbers and adds the counts and confidence tags."""
 
     summary: str = Field(description="2-3 sentences")
     findings: List[Finding] = Field(min_length=2, max_length=5)
@@ -153,7 +156,7 @@ class MarketBrief(BaseModel):
     demand: Demand
     insights: List[Insight]
     recommendations: Recommendations
-    outlook: Literal[Outlook, "Not assessed"]  # "Not assessed": there was no data
+    outlook: Outlook
     outlook_reason: str
     warnings: List[str]
     run_notes: dict

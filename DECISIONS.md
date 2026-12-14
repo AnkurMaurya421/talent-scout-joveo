@@ -56,7 +56,7 @@ Add a line whenever a new one is made.
 
 | Decision | Why | Cost |
 |---|---|---|
-| The LLM reads and writes text; code does the maths | numbers can be traced to postings | numbers written inside summary text are not checked |
+| The LLM reads and writes text; code does the maths | numbers can be traced to postings | |
 | Demand figures and top skills in the brief come from code counts | the model could drop or reorder them | spelling variants can appear twice |
 | Skill spellings are merged by the prompt, not by code | chosen over an alias table in code | not guaranteed; an unusual spelling can still be counted apart |
 | `gpt-4o-mini` at temperature 0 | cheap and steady | it misreads some wordings |
@@ -100,8 +100,12 @@ Add a line whenever a new one is made.
 | Decision | Why |
 |---|---|
 | Timeouts, rate limits and server errors from the jobs API are retried | they are usually temporary |
-| If data still cannot be fetched, the brief says so ("Not assessed") | no guessing |
+| If data still cannot be fetched, a message says so and no brief is written | no guessing |
 | With zero postings, code writes the brief | the LLM cannot invent numbers |
+| Zero postings is reported as "Hard to fill" | the outlook must be one of three values; the reason says there is no evidence |
+| If the search failed and nothing was fetched, no brief is written | nothing was measured, so no outlook can be given |
+| Numbers in the summary and insights are checked against the data: one retry, then removed | every number must trace to postings |
+| An insight's posting count comes from code | the model only says what it is about; for several skills or employers, the smallest count is used |
 | Any other error shows a short message | no crash or long traceback; the search must be started again |
 
 ## Web app
@@ -116,5 +120,5 @@ Add a line whenever a new one is made.
 
 - The free Adzuna plan limits calls; one brief can use many of them.
 - Decide about the 50 real postings in the public repo.
-- "Not assessed" is a fourth outlook value; the assessment names three.
+- The number check confirms a number exists in the data, not that the sentence uses it correctly.
 - README, `.env.example`, `samples/`, one-page write-up, demo video.
