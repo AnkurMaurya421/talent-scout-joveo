@@ -1,0 +1,90 @@
+{
+  "summary": "The talent market for Software Engineers in Austin is currently competitive, with 300 job postings available. The median salary for these positions is $158600, with top employers including Oracle and Elastic.",
+  "demand": {
+    "postings": 300,
+    "oldest": "2026-09-16",
+    "newest": "2026-12-14",
+    "top_employers": [
+      "Oracle (31)",
+      "Elastic (12)",
+      "SpaceX (10)",
+      "Emerson (10)",
+      "Oracle Corporation (7)"
+    ],
+    "pay_disclosed": "60 of 300 postings (20%)"
+  },
+  "insights": [
+    {
+      "text": "There are currently 300 job postings for Software Engineers in Austin, with the oldest posting dated 2026-09-16 and the newest dated 2026-12-14.",
+      "postings_behind": 300,
+      "confidence": "High"
+    },
+    {
+      "text": "The median salary for Software Engineers in Austin is $158600, with 60 postings disclosing salary information.",
+      "postings_behind": 60,
+      "confidence": "High"
+    },
+    {
+      "text": "The top skills required for Software Engineers include software engineering (81), AI (32), and Java (10).",
+      "postings_behind": 10,
+      "confidence": "Low"
+    },
+    {
+      "text": "Top employers for Software Engineers in Austin include Oracle (31), Elastic (12), and SpaceX (10).",
+      "postings_behind": 10,
+      "confidence": "Low"
+    }
+  ],
+  "recommendations": {
+    "job_title": "Software Engineer",
+    "salary_band": "USD 127,438 - 180,612 per year (median 158,600, from 60 of 300 postings)",
+    "top_skills": [
+      "software engineering (81 of 300)",
+      "AI (32 of 300)",
+      "Java (10 of 300)",
+      "cloud infrastructure (9 of 300)",
+      "Linux (7 of 300)"
+    ]
+  },
+  "outlook": "Competitive",
+  "outlook_reason": "Many employers are actively seeking Software Engineers in the area.",
+  "warnings": [
+    "'Software Engineer' matched 915 postings but only 300 were fetched."
+  ],
+  "run_notes": {
+    "questions_and_answers": [
+      {
+        "asked": [
+          "All of Texas, or one city?"
+        ],
+        "reply": "just Austin"
+      },
+      {
+        "asked": [
+          "Which kind of engineer do you mean?"
+        ],
+        "reply": "software engineer"
+      }
+    ],
+    "postings_analysed": 300,
+    "postings_with_salary": 60,
+    "searches": [
+      {
+        "what": "Software Engineer",
+        "where": "Austin",
+        "country": "us",
+        "found": 300,
+        "total": 915,
+        "error": null
+      }
+    ],
+    "assumptions": [
+      "Job data from The Adzuna API (https://www.adzuna.co.uk/)",
+      "Date range: in the last 90 days; target 100 postings",
+      "Salaries are in USD",
+      "Pay below 500 in the local currency is treated as hourly (x2080), the rest as yearly",
+      "Descriptions are snippets, so skill counts are a minimum",
+      "Duplicates are removed by id only, so reposts with new ids are counted again"
+    ]
+  }
+}

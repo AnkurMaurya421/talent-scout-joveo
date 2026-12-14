@@ -116,7 +116,10 @@ under **Secrets**.
 - A city search covers 30 km around it.
 
 **Model**
-- Spelling variants of skills are merged by the prompt, so an unusual spelling may be counted apart.
+- Spelling variants of skills are merged by the prompt (capitals by code), so an unusual spelling may
+  be counted apart. Broad terms such as "software engineering" can be listed as skills.
+- Employers are counted by the name in the ad, so "Oracle" and "Oracle Corporation" are separate.
+- Some insights only repeat figures that the Demand section already shows.
 - The number check confirms a number is in the data, not that the sentence uses it correctly.
 - Understanding of requests and plan changes depends on `gpt-4o-mini` and can misread unusual wording.
 - The hiring outlook is the model's judgement from job ads alone; it has no data on candidates.

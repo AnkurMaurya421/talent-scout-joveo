@@ -1,0 +1,75 @@
+{
+  "summary": "The talent market for Data Analysts in Bangalore is currently active with 107 job postings. The median salary for these positions is INR 1,100,000, with a competitive range from INR 750,000 to INR 1,425,000.",
+  "demand": {
+    "postings": 107,
+    "oldest": "2026-09-18",
+    "newest": "2026-12-13",
+    "top_employers": [
+      "Eurofins GSC IT DC (3)",
+      "Smiths Detection (2)",
+      "GE Vernova (2)",
+      "Cisco (2)",
+      "Target (2)"
+    ],
+    "pay_disclosed": "11 of 107 postings (10%)"
+  },
+  "insights": [
+    {
+      "text": "There are 107 job postings for Data Analysts in Bangalore, with the oldest posting dated 2026-09-18 and the newest on 2026-12-13.",
+      "postings_behind": 107,
+      "confidence": "High"
+    },
+    {
+      "text": "The median salary for Data Analysts in Bangalore is INR 1,100,000, with 11 postings disclosing salary information.",
+      "postings_behind": 11,
+      "confidence": "Low"
+    },
+    {
+      "text": "The top skills required for Data Analysts include SQL (10 postings), Analytics (7), Data Science (7), Data Management (7), and AI (7).",
+      "postings_behind": 7,
+      "confidence": "Low"
+    },
+    {
+      "text": "Top employers hiring Data Analysts in Bangalore include Eurofins GSC IT DC (3 postings), Smiths Detection (2), GE Vernova (2), Cisco (2), and Target (2).",
+      "postings_behind": 2,
+      "confidence": "Low"
+    }
+  ],
+  "recommendations": {
+    "job_title": "Data Analyst",
+    "salary_band": "INR 750,000 - 1,425,000 per year (median 1,100,000, from 11 of 107 postings)",
+    "top_skills": [
+      "SQL (10 of 107)",
+      "Analytics (7 of 107)",
+      "Data Science (7 of 107)",
+      "Data Management (7 of 107)",
+      "AI (7 of 107)"
+    ]
+  },
+  "outlook": "Competitive",
+  "outlook_reason": "Many employers are seeking Data Analysts, leading to increased competition for talent.",
+  "warnings": [],
+  "run_notes": {
+    "questions_and_answers": [],
+    "postings_analysed": 107,
+    "postings_with_salary": 11,
+    "searches": [
+      {
+        "what": "Data Analyst",
+        "where": "Bangalore",
+        "country": "in",
+        "found": 107,
+        "total": 107,
+        "error": null
+      }
+    ],
+    "assumptions": [
+      "Job data from The Adzuna API (https://www.adzuna.co.uk/)",
+      "Date range: in the last 90 days; target 100 postings",
+      "Salaries are in INR",
+      "Pay below 500 in the local currency is treated as hourly (x2080), the rest as yearly",
+      "Descriptions are snippets, so skill counts are a minimum",
+      "Duplicates are removed by id only, so reposts with new ids are counted again"
+    ]
+  }
+}

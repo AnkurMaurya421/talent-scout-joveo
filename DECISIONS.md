@@ -62,7 +62,7 @@ Add a line whenever a new one is made.
 |---|---|---|
 | The LLM reads and writes text; code does the maths | numbers can be traced to postings | |
 | Demand figures and top skills in the brief come from code counts | the model could drop or reorder them | spelling variants can appear twice |
-| Skill spellings are merged by the prompt, not by code | chosen over an alias table in code | not guaranteed; an unusual spelling can still be counted apart |
+| Capitals are ignored when counting skills; other spelling variants are merged by the prompt | chosen over an alias table in code | not guaranteed; an unusual spelling can still be counted apart |
 | `gpt-4o-mini` at temperature 0 | cheap and steady | it misreads some wordings |
 | `gpt-4o` as fallback, no separate retry step | a retry may repeat the same mistake | up to 6 requests before failing |
 | Pydantic structured output for every answer except the search call | answers have a fixed shape | |

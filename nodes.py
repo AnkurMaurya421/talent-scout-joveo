@@ -389,8 +389,10 @@ def analyze_results(state: State):
     postings = state["postings"]
 
     skill_counts = Counter()
+    spellings = {}  # "software engineering" -> the first spelling seen, so capitals do not matter
     for skills in state["skill_results"]:
-        skill_counts.update(set(skills))  # set: count once per posting
+        names = {spellings.setdefault(skill.lower(), skill) for skill in skills}
+        skill_counts.update(names)  # a set: count once per posting
 
     salaries = []
     employers = Counter()
