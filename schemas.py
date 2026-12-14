@@ -26,6 +26,7 @@ class State(TypedDict):
     # Search plan and fetching
     search_plan: dict
     plan_approved: bool  # True once the user accepts the plan
+    plan_note: str  # shown with the plan when a change could not be made
     searches: list  # every tool call made, for the run notes
     search_results: list  # raw jobs from the latest search
     postings: list  # unique jobs collected so far

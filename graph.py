@@ -19,8 +19,6 @@ MAX_QUESTION_ROUNDS = 3
 
 # Routing functions return the name of the next node.
 def route_after_check(state: State):
-    if state.get("country") == "unsupported":
-        return "stop"
     if not state["questions"]:
         return "generate_search_plan"
     if len(state["qa"]) >= MAX_QUESTION_ROUNDS:  # never go ahead while unclear
@@ -29,8 +27,6 @@ def route_after_check(state: State):
 
 
 def route_after_review(state: State):
-    if state["country"] == "unsupported":  # the user changed to such a country
-        return "stop"
     if state["plan_approved"]:
         return "search_jobs"
     return "review_plan"  # show the changed plan again
@@ -73,7 +69,7 @@ builder.add_conditional_edges("check_input", route_after_check, ["ask_user", "st
 builder.add_edge("ask_user", "check_input")  # check again until clear
 builder.add_edge("stop", END)
 builder.add_edge("generate_search_plan", "review_plan")
-builder.add_conditional_edges("review_plan", route_after_review, ["review_plan", "search_jobs", "stop"])
+builder.add_conditional_edges("review_plan", route_after_review, ["review_plan", "search_jobs"])
 builder.add_edge("search_jobs", "collect_results")
 builder.add_conditional_edges("collect_results", route_after_collect,
                               ["search_jobs", "extract_skills", "analyze_results"])

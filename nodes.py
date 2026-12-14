@@ -67,6 +67,10 @@ def check_input(state: State, config: RunnableConfig, *, store: BaseStore):
 Request: {state['request']!r}
 Questions already asked and answers: {state['qa']}
 
+First apply the answers to the request, in order. An answer overrides the request: if the user
+was asked for another location and replied with one, that reply is now THE location and country,
+and the location written in the request no longer counts.
+
 Only two things can be ambiguous: the kind of role and the location.
 Never ask about skills, seniority, salary or experience.
 The currency is optional: fill it only if the user named one, and never ask about it.
@@ -85,7 +89,8 @@ When both role and location are clear, return an empty list of questions.""")
 
     # Only when a place was named: without one, the country is just a guess and we ask.
     if check.country == "unsupported" and check.location:  # no job data there
-        return {"questions": [], "country": "unsupported"}
+        question = f"There is no job data for {check.location}. Which other location should I search?"
+        return {"questions": [question], "country": "unsupported"}
 
     if check.questions:  # unclear: just ask
         return {"questions": check.questions}
@@ -142,6 +147,8 @@ def review_plan(state: State):
         "  If too few postings are found, the search is widened automatically.",
         "Type 'yes' to approve, or describe what to change.",
     ]
+    if state.get("plan_note"):  # why the last change was not made
+        message.insert(0, state["plan_note"])
     reply = interrupt(message)  # second pause: nothing is fetched until approved
 
     if reply.strip().lower() in APPROVE_WORDS:
@@ -153,11 +160,13 @@ User's change: {reply!r}
 If the new location is in a country that is not an allowed value, set country to "unsupported".
 Never put a place under the wrong country.""")
 
-    if new_plan.country == "unsupported":
-        return {"plan_approved": False, "country": "unsupported"}
+    if new_plan.country == "unsupported":  # keep the old plan and say why
+        note = f"There is no job data for {new_plan.where or 'that country'}, so the plan is unchanged."
+        return {"plan_approved": False, "plan_note": note}
 
     return {  # not approved yet: the changed plan is shown again
         "plan_approved": False,
+        "plan_note": "",
         "search_plan": new_plan.model_dump(),
         "role": new_plan.titles[0],  # keep the brief in line with the new plan
         "location": new_plan.where or "the whole country",
